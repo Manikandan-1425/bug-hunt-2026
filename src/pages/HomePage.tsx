@@ -31,7 +31,7 @@ const RULES = [
   {
     title: 'Two-Round Architecture (140 Max Marks)',
     detail:
-      'Round 1 (Bug Spotter) carries 40 marks across 20 MCQs (2 marks each, 30 min). Round 2 (Output Master) carries 100 marks across 10 multiline output prediction questions (10 marks each, 30 min). All teams qualify for Round 2 with no elimination.',
+      'Round 1 (Bug Spotter) carries 40 marks across 20 MCQs (2 marks each, 30 min). Round 2 (Output Master) carries 100 marks across 20 multiline output prediction questions (5 marks each, 60 min). All teams qualify for Round 2 with no elimination.',
   },
   {
     title: 'Auto-Save & Server-Side Grading',
@@ -78,11 +78,11 @@ export function HomePage() {
     },
     {
       phase: 'Phase 03',
-      window: `${rounds[1]?.duration_minutes ?? 30} Minutes • ${rounds[1]?.max_score ?? 100} Marks`,
+      window: `${rounds[1]?.duration_minutes ?? 60} Minutes • ${rounds[1]?.max_score ?? 100} Marks`,
       title: rounds[1]?.title ?? 'ROUND 2 – OUTPUT MASTER',
       detail:
         rounds[1]?.description ??
-        '10 multiline output prediction challenges (3 Easy, 4 Medium, 3 Hard • 10 marks each). All teams qualify.',
+        '20 multiline output prediction challenges (6 Easy, 8 Medium, 6 Hard • 5 marks each). All teams qualify.',
       status: rounds[1]?.status ?? 'upcoming',
     },
     {
@@ -119,8 +119,8 @@ export function HomePage() {
 
               <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
                 Enter the high-intensity debugging and application security battlefield. Spot
-                hidden bugs in Round 1 and predict exact console outputs in Round 2 across 30
-                challenges (30 minutes each, no elimination) for a maximum score of{' '}
+                hidden bugs in Round 1 and predict exact console outputs in Round 2 across 40
+                challenges (no elimination) for a maximum score of{' '}
                 <span className="text-cyan-300 font-semibold">140 marks</span>.
               </p>
 
@@ -174,7 +174,7 @@ export function HomePage() {
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Max Marks</p>
                     <p className="font-display text-2xl font-bold text-cyan-300 mt-1">140</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">30 Challenges Total</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">40 Challenges Total</p>
                   </div>
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Auto-Save</p>
@@ -236,8 +236,8 @@ export function HomePage() {
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
               Round 1 (Bug Spotter) scores 20 MCQs for 40 marks in 30 minutes. Every registered
-              team qualifies for Round 2 (Output Master): 10 output prediction challenges worth 100
-              marks in 30 minutes (140 total marks).
+              team qualifies for Round 2 (Output Master): 20 output prediction challenges worth 100
+              marks in 60 minutes (140 total marks).
             </p>
           </div>
 

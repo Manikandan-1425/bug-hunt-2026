@@ -33,7 +33,9 @@ A full-stack cybersecurity and debugging competition management web application 
    - `supabase/migrations/004_round1_30min_duration.sql` (sets Round 1 duration to 30 minutes)
    - `supabase/migrations/005_restore_table_grants.sql` (restores table grants while enforcing RLS)
    - `supabase/migrations/006_round_sync_and_auto_close.sql` (enables Supabase Realtime on `rounds`, manual `Close Round`, and `00:00` auto-close)
-   - `supabase/migrations/007_bug_spotter_and_output_master.sql` (sets Round 1 Bug Spotter = 40 marks / 20 MCQs, Round 2 Output Master = 100 marks / 10 multiline output challenges, 140-mark cap, normalization, and idempotent 30-question seed)
+   - `supabase/migrations/007_bug_spotter_and_output_master.sql` (sets Round 1 Bug Spotter = 40 marks / 20 MCQs, Round 2 Output Master = 100 marks, 140-mark cap, normalization, and idempotent question seed)
+   - `supabase/migrations/008_realtime_sync_pause_violations.sql` (enables full Supabase Realtime sync, Pause/Resume/End Round, tab-switching penalties/locks, violation overrides, and team disable)
+   - `supabase/migrations/009_round2_20_questions_60min.sql` (updates Round 2 Output Master to 20 multiline output prediction questions × 5 marks = 100 marks and 60 minutes)
 3. Configure the dedicated `RATE_LIMIT_SECRET` server-side secret and deploy both public Edge Functions:
    ```bash
    supabase secrets set RATE_LIMIT_SECRET=<64-char-random-hex-secret>

@@ -945,7 +945,7 @@ export function AdminDashboardPage() {
                       ...EMPTY_QUESTION,
                       round_id: questionRoundFilter,
                       question_type: questionRoundFilter === 1 ? 'mcq' : 'text',
-                      points: questionRoundFilter === 1 ? 2 : 10,
+                      points: questionRoundFilter === 1 ? 2 : 5,
                       case_sensitive: questionRoundFilter === 2,
                       optionsText:
                         questionRoundFilter === 1

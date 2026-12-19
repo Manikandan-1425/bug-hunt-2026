@@ -106,11 +106,11 @@ test('E2E Local Mode: registration, Team ID generation, login, auto-save, gradin
   const loggedIn = await localStore.loginTeam(t1.team_id.toLowerCase(), 'StrongPassword123!');
   assert.equal(loggedIn.team_id, t1.team_id);
 
-  // Both Round 1 & Round 2 durations must be 30 minutes (40 + 100 = 140 max)
+  // Round 1 = 30m / 40 max, Round 2 = 60m / 100 max (140 total)
   const rounds = localStore.getRounds();
   assert.equal(rounds.find((r) => r.id === 1)?.duration_minutes, 30);
   assert.equal(rounds.find((r) => r.id === 1)?.max_score, 40);
-  assert.equal(rounds.find((r) => r.id === 2)?.duration_minutes, 30);
+  assert.equal(rounds.find((r) => r.id === 2)?.duration_minutes, 60);
   assert.equal(rounds.find((r) => r.id === 2)?.max_score, 100);
 
   // Round 1 workspace (20 MCQs x 2 marks), auto-save answer, and submission grading
@@ -555,11 +555,11 @@ test('Round synchronization, 00:00 auto-close persistence, and manual Close Roun
     password: 'StrongPassword123!',
   });
 
-  // 1) Round 1 and Round 2 must both be 30 min (40 + 100 = 140 max)
+  // 1) Round 1 must be 30 min / 40 max, Round 2 must be 60 min / 100 max (140 total)
   const initialRounds = localStore.getRounds();
   assert.equal(initialRounds.find((r) => r.id === 1)?.duration_minutes, 30);
   assert.equal(initialRounds.find((r) => r.id === 1)?.max_score, 40);
-  assert.equal(initialRounds.find((r) => r.id === 2)?.duration_minutes, 30);
+  assert.equal(initialRounds.find((r) => r.id === 2)?.duration_minutes, 60);
   assert.equal(initialRounds.find((r) => r.id === 2)?.max_score, 100);
 
   // 2) Simulated 00:00 expiry (20 seconds ago) auto-closes Round 1 and stays closed on reload
@@ -692,16 +692,16 @@ test('30-question bank quotas, Round 2 multiline normalization, and 140-mark ide
     assert.equal(q.options.filter((opt) => opt === q.correct_answer).length, 1);
   }
 
-  // Verify exact Round 2 quotas: 10 multiline output prediction x 10 = 100 marks (3 easy, 4 medium, 3 hard)
-  assert.equal(r2Qs.length, 10);
-  assert.equal(r2Qs.filter((q) => q.difficulty === 'easy').length, 3);
-  assert.equal(r2Qs.filter((q) => q.difficulty === 'medium').length, 4);
-  assert.equal(r2Qs.filter((q) => q.difficulty === 'hard').length, 3);
+  // Verify exact Round 2 quotas: 20 multiline output prediction x 5 = 100 marks (6 easy, 8 medium, 6 hard)
+  assert.equal(r2Qs.length, 20);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'easy').length, 6);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'medium').length, 8);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'hard').length, 6);
   assert.equal(r2Qs.reduce((sum, q) => sum + q.points, 0), 100);
   for (const q of r2Qs) {
     assert.equal(q.question_type, 'text');
     assert.equal(q.case_sensitive, true);
-    assert.equal(q.points, 10);
+    assert.equal(q.points, 5);
   }
 
   // Open Round 2 without eliminating Round 1 team
@@ -711,37 +711,42 @@ test('30-question bank quotas, Round 2 multiline normalization, and 140-mark ide
           ...r,
           status: 'active',
           starts_at: new Date().toISOString(),
-          ends_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+          ends_at: new Date(Date.now() + 60 * 60_000).toISOString(),
         }
       : r
   );
   globalThis.localStorage.setItem('bughunt2026_local_state_v1', JSON.stringify(raw));
 
   const r2Ws = localStore.getRoundWorkspace(team.id, 2);
-  assert.equal(r2Ws.questions.length, 10);
+  assert.equal(r2Ws.questions.length, 20);
 
-  // Q1 with CRLF and trailing spaces/newlines -> graded 10 marks; Q2 wrong capitalization -> 0 marks; Q3 exact -> 10 marks
+  // Q1 with CRLF and trailing spaces/newlines -> graded 5 marks; Q2 wrong capitalization -> 0 marks; Q3 exact -> 5 marks
   localStore.saveTeamAnswer(team.id, 2, r2Qs[0].id, 'O:1  \r\nE:4\t\r\nO:3 \r\nE:8\r\n\r\n');
   localStore.saveTeamAnswer(team.id, 2, r2Qs[1].id, 'BETA-GAMMA\n4\ngamma | beta');
   localStore.saveTeamAnswer(team.id, 2, r2Qs[2].id, 'a=14\nb=5  \n');
 
   const r2Res = localStore.submitRoundAttempt(team.id, 2);
-  assert.equal(r2Res.score, 20);
-  assert.equal(r2Res.total_score, 20);
+  assert.equal(r2Res.score, 10);
+  assert.equal(r2Res.total_score, 10);
 
-  // Migration 007 static verification: 140 cap, normalization, 30 deterministic UUIDs, non-destructive & idempotent
+  // Migration 007 + 009 static verification: 140 cap, normalization, 40 deterministic UUIDs, non-destructive & idempotent
   const migration007 = fs.readFileSync(
     path.join(ROOT, 'supabase', 'migrations', '007_bug_spotter_and_output_master.sql'),
     'utf8'
   );
+  const migration009 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '009_round2_20_questions_60min.sql'),
+    'utf8'
+  );
   assert.match(migration007, /LEAST\(140/);
   assert.match(migration007, /_normalize_output_answer/);
-  assert.match(migration007, /ON CONFLICT \(id\) DO UPDATE/);
-  assert.doesNotMatch(migration007, /DELETE FROM public\.(teams|questions|round_submissions|team_answers)/i);
+  assert.match(migration009, /duration_minutes = 60/);
+  assert.match(migration009, /ON CONFLICT \(id\) DO UPDATE/);
+  assert.doesNotMatch(migration009, /DELETE FROM public\.(teams|questions|round_submissions|team_answers)/i);
   const r1Uuids = migration007.match(/11111111-2026-4001-8001-0000000000\d{2}/g) ?? [];
-  const r2Uuids = migration007.match(/22222222-2026-4002-8002-0000000000\d{2}/g) ?? [];
+  const r2Uuids = migration009.match(/22222222-2026-4002-8002-0000000000\d{2}/g) ?? [];
   assert.equal(new Set(r1Uuids).size, 20);
-  assert.equal(new Set(r2Uuids).size, 10);
+  assert.equal(new Set(r2Uuids).size, 20);
 
   // Multiline textarea verified in RoundArena and AdminDashboardPage; correct_answer never fetched in RoundArena
   const arenaSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RoundArena.tsx'), 'utf8');
@@ -848,7 +853,7 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   assert.equal(getParticipantRoundStatus(endR1.round, p2SubsAfterEnd[0]), 'Attempt Locked');
 
   // Admin starts Round 2 -> all teams qualify (no elimination)
-  const startedR2 = localStore.adminStartRound(2, 30);
+  const startedR2 = localStore.adminStartRound(2, 60);
   assert.equal(startedR2.status, 'active');
   assert.equal(getParticipantRoundStatus(startedR2, null), 'Round Open');
 
@@ -871,8 +876,8 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   const r2v3 = localStore.recordTabViolation(p1.id, 2);
   assert.equal(r2v3.violation_count, 3);
   assert.equal(r2v3.is_locked, true);
-  // Round 2 answer (10) + R1 (4) - penalty (5) = 9
-  assert.equal(r2v3.total_score, 9);
+  // Round 2 answer (5) + R1 (4) - penalty (5) = 4
+  assert.equal(r2v3.total_score, 4);
 
   // Admin Override unlocks P1 Round 2 and waives -5 penalty -> status returns to Round Running & score restored!
   const overrideRes = localStore.adminOverrideViolation(p1.id, 2, 0, true, true, 'Verified false trigger');
@@ -880,7 +885,7 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   assert.equal(overrideRes.submission.violation_count, 0);
   assert.equal(overrideRes.submission.penalty_applied, 0);
   assert.equal(overrideRes.submission.status, 'in_progress');
-  assert.equal(overrideRes.team.total_score, 14);
+  assert.equal(overrideRes.team.total_score, 9);
   assert.equal(getParticipantRoundStatus(startedR2, overrideRes.submission), 'Round Running');
 
   // Live announcement pushed without refresh
