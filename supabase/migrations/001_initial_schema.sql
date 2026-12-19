@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS public.rounds (
   subtitle text NOT NULL,
   description text NOT NULL,
   status text NOT NULL DEFAULT 'upcoming' CHECK (status IN ('upcoming', 'active', 'paused', 'completed')),
-  duration_minutes integer NOT NULL DEFAULT 45 CHECK (duration_minutes > 0 AND duration_minutes <= 360),
+  duration_minutes integer NOT NULL DEFAULT 30 CHECK (duration_minutes > 0 AND duration_minutes <= 360),
   max_score integer NOT NULL CHECK (max_score > 0 AND max_score <= 150),
   starts_at timestamptz,
   ends_at timestamptz,
@@ -156,7 +156,7 @@ VALUES
     'Syntax Diagnostics, Logic Bugs & Output Forensics',
     'Identify broken control flows, off-by-one anomalies, race conditions, and insecure defaults across polyglot snippets.',
     'upcoming',
-    45,
+    30,
     60
   ),
   (

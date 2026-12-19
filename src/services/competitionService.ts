@@ -36,6 +36,12 @@ export const competitionService = {
       return localStore.getRounds();
     }
 
+    // Best-effort server-side expiry sync so expired active rounds never appear open on refresh
+    await supabase.rpc('sync_expired_rounds').then(
+      () => undefined,
+      () => undefined
+    );
+
     const { data, error } = await supabase
       .from('rounds')
       .select('*')
@@ -43,6 +49,14 @@ export const competitionService = {
 
     if (error) throw new Error(error.message);
     return (data ?? []) as Round[];
+  },
+
+  async syncExpiredRounds(): Promise<void> {
+    if (!isSupabaseConfigured || !supabase) {
+      localStore.syncExpiredRounds();
+      return;
+    }
+    await supabase.rpc('sync_expired_rounds');
   },
 
   async getAnnouncements(): Promise<Announcement[]> {
@@ -466,6 +480,8 @@ export const competitionService = {
       max_score: number;
       starts_at: string | null;
       ends_at: string | null;
+      closed_at: string | null;
+      close_reason: 'manual' | 'expired' | null;
     }>
   ): Promise<Round> {
     const client = requireSupabase();

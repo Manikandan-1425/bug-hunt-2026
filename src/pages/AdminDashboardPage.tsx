@@ -19,6 +19,9 @@ import {
   Pause,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { normalizeOutputAnswer } from '../lib/answerNormalization';
+import { CountdownTimer } from '../components/CountdownTimer';
 import { competitionService } from '../services/competitionService';
 import type {
   Announcement,
@@ -64,7 +67,7 @@ const EMPTY_QUESTION: QuestionDraft = {
   optionsText: 'Option A\nOption B\nOption C\nOption D',
   correct_answer: 'Option A',
   case_sensitive: false,
-  points: 10,
+  points: 2,
 };
 
 export function AdminDashboardPage() {
@@ -119,32 +122,100 @@ export function AdminDashboardPage() {
     }
   }, []);
 
+  const refreshRoundsOnly = useCallback(async () => {
+    try {
+      const r = await competitionService.getRounds();
+      setRounds(r);
+    } catch {
+      // ignore transient poll errors
+    }
+  }, []);
+
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+
+    const pollTimer = window.setInterval(() => {
+      void refreshRoundsOnly();
+    }, 15000);
+
+    if (!isSupabaseConfigured || !supabase) {
+      return () => window.clearInterval(pollTimer);
+    }
+
+    const channel = supabase
+      .channel('admin-rounds-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rounds' },
+        () => {
+          void refreshRoundsOnly();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.clearInterval(pollTimer);
+      void supabase?.removeChannel(channel);
+    };
+  }, [loadAll, refreshRoundsOnly]);
 
   const notify = (type: 'success' | 'error', text: string) => {
     setBanner({ type, text });
   };
 
   // ---------------- ROUNDS MANAGEMENT ----------------
-  const handleSetRoundStatus = async (round: Round, status: RoundStatus) => {
+  const handleSetRoundStatus = async (
+    round: Round,
+    status: RoundStatus,
+    overrideDurationMinutes?: number
+  ) => {
     try {
       const now = new Date();
+      const effectiveDuration =
+        overrideDurationMinutes && overrideDurationMinutes >= 1
+          ? overrideDurationMinutes
+          : round.duration_minutes;
       const updates: Parameters<typeof competitionService.adminUpdateRound>[1] = { status };
       if (status === 'active') {
+        updates.duration_minutes = effectiveDuration;
         updates.starts_at = now.toISOString();
         updates.ends_at = new Date(
-          now.getTime() + round.duration_minutes * 60 * 1000
+          now.getTime() + effectiveDuration * 60 * 1000
         ).toISOString();
+        updates.closed_at = null;
+        updates.close_reason = null;
+      } else if (status === 'completed') {
+        const closedIso = now.toISOString();
+        updates.closed_at = closedIso;
+        updates.ends_at = closedIso;
+        updates.close_reason = 'manual';
+      } else if (status === 'paused') {
+        updates.closed_at = null;
+        updates.close_reason = null;
       }
       await competitionService.adminUpdateRound(round.id, updates);
-      notify('success', `Round ${round.id} status set to ${status.toUpperCase()}.`);
+      notify(
+        'success',
+        status === 'active'
+          ? `Round ${round.id} started (${effectiveDuration}:00).`
+          : status === 'completed'
+            ? `Round ${round.id} closed for all teams.`
+            : `Round ${round.id} paused.`
+      );
       await loadAll();
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to update round.');
     }
   };
+
+  const handleRoundExpired = useCallback(async () => {
+    try {
+      await competitionService.syncExpiredRounds();
+      await refreshRoundsOnly();
+    } catch {
+      // ignore transient expiry sync failure
+    }
+  }, [refreshRoundsOnly]);
 
   const handleSaveRoundConfig = async (
     roundId: 1 | 2,
@@ -198,7 +269,7 @@ export function AdminDashboardPage() {
         scoreForm.adj,
         scoreForm.note
       );
-      notify('success', `Updated scores for ${scoreEditTeam.team_name} (capped at 150).`);
+      notify('success', `Updated scores for ${scoreEditTeam.team_name} (capped at 140).`);
       setScoreEditTeam(null);
       await loadAll();
     } catch (err) {
@@ -260,7 +331,10 @@ export function AdminDashboardPage() {
         code_snippet: questionDraft.code_snippet.trim() || null,
         language: questionDraft.language.trim() || null,
         options: parsedOptions,
-        correct_answer: questionDraft.correct_answer.trim(),
+        correct_answer:
+          questionDraft.question_type === 'text'
+            ? normalizeOutputAnswer(questionDraft.correct_answer)
+            : questionDraft.correct_answer.trim(),
         case_sensitive: questionDraft.case_sensitive,
         points: questionDraft.points,
       });
@@ -324,7 +398,7 @@ export function AdminDashboardPage() {
       'Round 1 Score',
       'Round 2 Score',
       'Manual Adjustment',
-      'Total Score (Max 150)',
+      'Total Score (Max 140)',
       'Registered At',
     ];
     const sorted = [...teams].sort((a, b) => b.total_score - a.total_score);
@@ -510,6 +584,7 @@ export function AdminDashboardPage() {
                   round={round}
                   onStatusChange={handleSetRoundStatus}
                   onConfigSave={handleSaveRoundConfig}
+                  onExpire={handleRoundExpired}
                 />
               ))}
             </div>
@@ -565,7 +640,7 @@ export function AdminDashboardPage() {
                             : t.members.map((m) => m.name).join(', ')}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-cyan-300">
-                          {t.total_score} / 150
+                          {t.total_score} / 140
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-2">
@@ -626,6 +701,14 @@ export function AdminDashboardPage() {
                     setQuestionDraft({
                       ...EMPTY_QUESTION,
                       round_id: questionRoundFilter,
+                      question_type: questionRoundFilter === 1 ? 'mcq' : 'text',
+                      points: questionRoundFilter === 1 ? 2 : 10,
+                      case_sensitive: questionRoundFilter === 2,
+                      optionsText:
+                        questionRoundFilter === 1
+                          ? 'Option A\nOption B\nOption C\nOption D'
+                          : '',
+                      correct_answer: questionRoundFilter === 1 ? 'Option A' : '',
                       order_index: roundQuestions.length + 1,
                     })
                   }
@@ -651,13 +734,16 @@ export function AdminDashboardPage() {
                         <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">
                           {q.question_type}
                         </span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 uppercase">
+                          {q.difficulty}
+                        </span>
                         <span className="text-emerald-300 font-bold">{q.points} pts</span>
                       </div>
                       <h3 className="font-display font-semibold text-white">{q.title}</h3>
                       <p className="text-xs text-slate-400 line-clamp-2">{q.prompt}</p>
-                      <p className="text-[11px] font-mono text-emerald-300/90">
+                      <pre className="text-[11px] font-mono text-emerald-300/90 whitespace-pre-wrap">
                         Answer Key: {q.correct_answer}
-                      </p>
+                      </pre>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -689,8 +775,8 @@ export function AdminDashboardPage() {
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 cyber-card rounded-2xl p-4">
                 <p className="text-xs text-slate-300">
-                  All total scores are strictly capped at <strong>150 points</strong> at the
-                  database level. Re-run server-side grading if you modify question answer keys.
+                  All total scores are strictly capped at <strong>140 marks</strong> at the
+                  database level (Round 1 max 40, Round 2 max 100). Re-run server-side grading if you modify question answer keys.
                 </p>
                 <button
                   type="button"
@@ -711,7 +797,7 @@ export function AdminDashboardPage() {
                         <th className="py-3 px-4 text-right">Round 1</th>
                         <th className="py-3 px-4 text-right">Round 2</th>
                         <th className="py-3 px-4 text-right">Adjustment</th>
-                        <th className="py-3 px-4 text-right">Total / 150</th>
+                        <th className="py-3 px-4 text-right">Total / 140</th>
                         <th className="py-3 px-4 text-right">Edit</th>
                       </tr>
                     </thead>
@@ -771,7 +857,7 @@ export function AdminDashboardPage() {
                       <th className="py-3 px-4">College</th>
                       <th className="py-3 px-4 text-right">R1</th>
                       <th className="py-3 px-4 text-right">R2</th>
-                      <th className="py-3 px-4 text-right">Total / 150</th>
+                      <th className="py-3 px-4 text-right">Total / 140</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -921,7 +1007,7 @@ export function AdminDashboardPage() {
                 <input
                   type="number"
                   min={0}
-                  max={150}
+                  max={rounds.find((r) => r.id === 1)?.max_score ?? 40}
                   value={scoreForm.r1}
                   onChange={(e) => setScoreForm((s) => ({ ...s, r1: Number(e.target.value) }))}
                   className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-white"
@@ -932,7 +1018,7 @@ export function AdminDashboardPage() {
                 <input
                   type="number"
                   min={0}
-                  max={150}
+                  max={rounds.find((r) => r.id === 2)?.max_score ?? 100}
                   value={scoreForm.r2}
                   onChange={(e) => setScoreForm((s) => ({ ...s, r2: Number(e.target.value) }))}
                   className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-white"
@@ -959,8 +1045,8 @@ export function AdminDashboardPage() {
               />
             </label>
             <p className="text-xs font-mono text-cyan-300">
-              Resulting Total (capped at 150):{' '}
-              {Math.min(150, Math.max(0, scoreForm.r1 + scoreForm.r2 + scoreForm.adj))} / 150
+              Resulting Total (capped at 140):{' '}
+              {Math.min(140, Math.max(0, scoreForm.r1 + scoreForm.r2 + scoreForm.adj))} / 140
             </p>
             <div className="flex justify-end gap-3 pt-2">
               <button
@@ -1042,7 +1128,7 @@ export function AdminDashboardPage() {
                 <input
                   type="number"
                   min={1}
-                  max={150}
+                  max={140}
                   value={questionDraft.points}
                   onChange={(e) =>
                     setQuestionDraft((q) => (q ? { ...q, points: Number(e.target.value) } : q))
@@ -1149,20 +1235,33 @@ export function AdminDashboardPage() {
               </label>
             )}
 
-            <div className="grid sm:grid-cols-2 gap-3 items-center">
+            <div className="grid sm:grid-cols-2 gap-3 items-start">
               <label className="space-y-1 text-xs font-mono text-slate-300">
                 <span>Correct Answer (Server-Only)</span>
-                <input
-                  type="text"
-                  required
-                  value={questionDraft.correct_answer}
-                  onChange={(e) =>
-                    setQuestionDraft((q) => (q ? { ...q, correct_answer: e.target.value } : q))
-                  }
-                  className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-emerald-300 font-mono"
-                />
+                {questionDraft.question_type === 'text' ? (
+                  <textarea
+                    rows={4}
+                    required
+                    spellCheck={false}
+                    value={questionDraft.correct_answer}
+                    onChange={(e) =>
+                      setQuestionDraft((q) => (q ? { ...q, correct_answer: e.target.value } : q))
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-emerald-300 font-mono text-xs"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={questionDraft.correct_answer}
+                    onChange={(e) =>
+                      setQuestionDraft((q) => (q ? { ...q, correct_answer: e.target.value } : q))
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-emerald-300 font-mono"
+                  />
+                )}
               </label>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 pt-5 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 pt-6 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={questionDraft.case_sensitive}
@@ -1202,10 +1301,16 @@ function RoundConfigCard({
   round,
   onStatusChange,
   onConfigSave,
+  onExpire,
 }: {
   round: Round;
-  onStatusChange: (round: Round, status: RoundStatus) => Promise<void>;
+  onStatusChange: (
+    round: Round,
+    status: RoundStatus,
+    overrideDurationMinutes?: number
+  ) => Promise<void>;
   onConfigSave: (roundId: 1 | 2, duration: number, maxScore: number) => Promise<void>;
+  onExpire: () => Promise<void>;
 }) {
   const [duration, setDuration] = useState(round.duration_minutes);
   const [maxScore, setMaxScore] = useState(round.max_score);
@@ -1236,6 +1341,23 @@ function RoundConfigCard({
         </span>
       </div>
 
+      {round.status === 'active' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#050a18] border border-cyan-500/25">
+          <CountdownTimer
+            endsAt={round.ends_at}
+            startedAt={round.starts_at}
+            durationMinutes={round.duration_minutes}
+            label="Live Timer"
+            onExpire={() => void onExpire()}
+          />
+          {round.ends_at && (
+            <span className="text-[11px] font-mono text-slate-400">
+              Ends at {new Date(round.ends_at).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-1 text-xs font-mono text-slate-300">
           <span>Duration (min)</span>
@@ -1249,11 +1371,11 @@ function RoundConfigCard({
           />
         </label>
         <label className="space-y-1 text-xs font-mono text-slate-300">
-          <span>Max Score (R1+R2 ≤ 150)</span>
+          <span>Max Score (R1+R2 ≤ 140)</span>
           <input
             type="number"
             min={1}
-            max={150}
+            max={140}
             value={maxScore}
             onChange={(e) => setMaxScore(Number(e.target.value))}
             className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-white"
@@ -1272,11 +1394,11 @@ function RoundConfigCard({
       <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800">
         <button
           type="button"
-          onClick={() => void onStatusChange(round, 'active')}
+          onClick={() => void onStatusChange(round, 'active', duration)}
           className="py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-mono text-emerald-200 inline-flex items-center justify-center gap-1 cursor-pointer"
         >
           <Play className="w-3.5 h-3.5" />
-          Start
+          Start Round
         </button>
         <button
           type="button"
@@ -1289,10 +1411,10 @@ function RoundConfigCard({
         <button
           type="button"
           onClick={() => void onStatusChange(round, 'completed')}
-          className="py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-xs font-mono text-sky-200 inline-flex items-center justify-center gap-1 cursor-pointer"
+          className="py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-mono text-rose-200 inline-flex items-center justify-center gap-1 cursor-pointer"
         >
           <Square className="w-3.5 h-3.5" />
-          Complete
+          Close Round
         </button>
       </div>
     </div>

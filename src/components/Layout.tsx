@@ -178,7 +178,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2">
             <Bug className="w-4 h-4 text-cyan-400" />
             <span className="font-mono text-slate-300">BUG HUNT 2026</span>
-            <span>• Two-Round Cybersecurity &amp; Debugging Competition • Max 150 Pts</span>
+            <span>• Two-Round Cybersecurity &amp; Debugging Competition • 30 Questions • Max 140 Marks</span>
           </div>
           <div className="flex items-center gap-5">
             <Link to="/leaderboard" className="hover:text-cyan-300 transition-colors">

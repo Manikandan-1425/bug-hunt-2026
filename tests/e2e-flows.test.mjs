@@ -20,8 +20,21 @@ function loadTsModule(filePath, customRequire) {
     fileName: filePath,
   });
   const mod = { exports: {} };
+  const dir = path.dirname(filePath);
+  const resolvedRequire = (spec) => {
+    if (customRequire) {
+      return customRequire(spec);
+    }
+    if (spec.startsWith('.')) {
+      const tsCandidate = path.resolve(dir, `${spec}.ts`);
+      if (fs.existsSync(tsCandidate)) {
+        return loadTsModule(tsCandidate);
+      }
+    }
+    return require(spec);
+  };
   const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', transpiled.outputText);
-  fn(mod.exports, customRequire ?? require, mod, filePath, path.dirname(filePath));
+  fn(mod.exports, resolvedRequire, mod, filePath, dir);
   return mod.exports;
 }
 
@@ -93,16 +106,23 @@ test('E2E Local Mode: registration, Team ID generation, login, auto-save, gradin
   const loggedIn = await localStore.loginTeam(t1.team_id.toLowerCase(), 'StrongPassword123!');
   assert.equal(loggedIn.team_id, t1.team_id);
 
-  // Round 1 workspace, auto-save answer, and submission grading
+  // Both Round 1 & Round 2 durations must be 30 minutes (40 + 100 = 140 max)
+  const rounds = localStore.getRounds();
+  assert.equal(rounds.find((r) => r.id === 1)?.duration_minutes, 30);
+  assert.equal(rounds.find((r) => r.id === 1)?.max_score, 40);
+  assert.equal(rounds.find((r) => r.id === 2)?.duration_minutes, 30);
+  assert.equal(rounds.find((r) => r.id === 2)?.max_score, 100);
+
+  // Round 1 workspace (20 MCQs x 2 marks), auto-save answer, and submission grading
   const ws = localStore.getRoundWorkspace(loggedIn.id, 1);
-  assert.ok(ws.questions.length >= 1);
+  assert.equal(ws.questions.length, 20);
   const q1 = ws.questions[0];
-  const savedAt = localStore.saveTeamAnswer(loggedIn.id, 1, q1.id, 'Line 3: i <= len');
+  const savedAt = localStore.saveTeamAnswer(loggedIn.id, 1, q1.id, 'Change i <= n to i < n');
   assert.ok(savedAt);
 
   const submitRes = localStore.submitRoundAttempt(loggedIn.id, 1);
-  assert.equal(submitRes.score, 10);
-  assert.equal(submitRes.total_score, 10);
+  assert.equal(submitRes.score, 2);
+  assert.equal(submitRes.total_score, 2);
 
   // Public leaderboard exposes only public fields (no team_id, no leader_email)
   localStore.logoutTeam();
@@ -110,7 +130,7 @@ test('E2E Local Mode: registration, Team ID generation, login, auto-save, gradin
   assert.equal(board.length, 1);
   assert.equal(board[0].rank, 1);
   assert.equal(board[0].team_name, 'Cyber Hawks');
-  assert.equal(board[0].total_score, 10);
+  assert.equal(board[0].total_score, 2);
   assert.equal('team_id' in board[0], false);
   assert.equal('leader_email' in board[0], false);
 });
@@ -512,4 +532,221 @@ test('Admin login verification, admin delete team, public leaderboard, and respo
   assert.match(layout, /md:hidden/);
   assert.match(indexHtml, /name="viewport"\s+content="width=device-width,\s*initial-scale=1\.0"/);
   assert.match(vercelJson, /"destination":\s*"\/index\.html"/);
+});
+
+// ---------------- 4. Round Sync, Expiry Auto-Close & Manual Close Round ----------------
+test('Round synchronization, 00:00 auto-close persistence, and manual Close Round enforcement', async () => {
+  const memStorage = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+    setItem: (k, v) => memStorage.set(k, String(v)),
+    removeItem: (k) => memStorage.delete(k),
+    clear: () => memStorage.clear(),
+  };
+
+  const { localStore } = loadTsModule(path.join(ROOT, 'src', 'lib', 'localStore.ts'));
+  const team = await localStore.registerTeam({
+    teamName: 'Null Pointers',
+    collegeName: 'Anna University',
+    leaderName: 'Kiran Raj',
+    leaderEmail: 'kiran@annauniv.edu',
+    leaderPhone: '+91 98765 00001',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  // 1) Round 1 and Round 2 must both be 30 min (40 + 100 = 140 max)
+  const initialRounds = localStore.getRounds();
+  assert.equal(initialRounds.find((r) => r.id === 1)?.duration_minutes, 30);
+  assert.equal(initialRounds.find((r) => r.id === 1)?.max_score, 40);
+  assert.equal(initialRounds.find((r) => r.id === 2)?.duration_minutes, 30);
+  assert.equal(initialRounds.find((r) => r.id === 2)?.max_score, 100);
+
+  // 2) Simulated 00:00 expiry (20 seconds ago) auto-closes Round 1 and stays closed on reload
+  const rawState = JSON.parse(globalThis.localStorage.getItem('bughunt2026_local_state_v1'));
+  const expiredAt = new Date(Date.now() - 20_000).toISOString();
+  rawState.rounds = rawState.rounds.map((r) =>
+    r.id === 1
+      ? {
+          ...r,
+          status: 'active',
+          starts_at: new Date(Date.now() - 30 * 60_000 - 20_000).toISOString(),
+          ends_at: expiredAt,
+          closed_at: null,
+          close_reason: null,
+        }
+      : r
+  );
+  globalThis.localStorage.setItem('bughunt2026_local_state_v1', JSON.stringify(rawState));
+
+  const synced = localStore.syncExpiredRounds();
+  assert.equal(synced, true);
+  const reloadedRounds = localStore.getRounds();
+  const r1Expired = reloadedRounds.find((r) => r.id === 1);
+  assert.equal(r1Expired?.status, 'completed');
+  assert.equal(r1Expired?.close_reason, 'expired');
+
+  const closedWs = localStore.getRoundWorkspace(team.id, 1);
+  assert.equal(closedWs.round.status, 'completed');
+  assert.equal(closedWs.questions.length, 0);
+
+  assert.throws(
+    () => localStore.saveTeamAnswer(team.id, 1, 'q-r1-1', 'Option A'),
+    /closed/i
+  );
+  assert.throws(
+    () => localStore.submitRoundAttempt(team.id, 1),
+    /ended and submissions are closed/i
+  );
+
+  // 3) Manual Close Round immediately blocks saving and submissions even with future ends_at
+  const manualState = JSON.parse(globalThis.localStorage.getItem('bughunt2026_local_state_v1'));
+  manualState.rounds = manualState.rounds.map((r) =>
+    r.id === 2
+      ? {
+          ...r,
+          status: 'completed',
+          starts_at: new Date().toISOString(),
+          ends_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+          closed_at: new Date().toISOString(),
+          close_reason: 'manual',
+        }
+      : r
+  );
+  globalThis.localStorage.setItem('bughunt2026_local_state_v1', JSON.stringify(manualState));
+
+  assert.throws(
+    () => localStore.saveTeamAnswer(team.id, 2, 'q-r2-1', 'Sign with HS256'),
+    /closed/i
+  );
+  assert.throws(
+    () => localStore.submitRoundAttempt(team.id, 2),
+    /closed by the administrator/i
+  );
+
+  // 4) Realtime publication & sync wiring checks across migration and UI
+  const migration006 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '006_round_sync_and_auto_close.sql'),
+    'utf8'
+  );
+  const teamDash = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'TeamDashboardPage.tsx'), 'utf8');
+  const adminDash = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminDashboardPage.tsx'), 'utf8');
+  const arena = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RoundArena.tsx'), 'utf8');
+
+  assert.match(migration006, /ALTER PUBLICATION supabase_realtime ADD TABLE public\.rounds/);
+  assert.match(migration006, /CREATE OR REPLACE FUNCTION public\.sync_expired_rounds\(\)/);
+  assert.match(teamDash, /team-rounds-sync/);
+  assert.match(adminDash, /admin-rounds-sync/);
+  assert.match(arena, /arena-round-/);
+});
+
+// ---------------- 5. 140-Mark Architecture, 30 Questions & Round 2 Normalization ----------------
+test('30-question bank quotas, Round 2 multiline normalization, and 140-mark idempotent SQL migration', async () => {
+  const memStorage = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+    setItem: (k, v) => memStorage.set(k, String(v)),
+    removeItem: (k) => memStorage.delete(k),
+    clear: () => memStorage.clear(),
+  };
+
+  const { normalizeOutputAnswer } = loadTsModule(path.join(ROOT, 'src', 'lib', 'answerNormalization.ts'));
+  const { localStore } = loadTsModule(path.join(ROOT, 'src', 'lib', 'localStore.ts'));
+
+  // Normalization: Windows/Mac/Linux CRLF->LF + trailing whitespace stripped; internal spaces, indent & case preserved
+  assert.equal(
+    normalizeOutputAnswer('O:1  \r\nE:4\t \r\nO:3\rE:8\r\n\r\n'),
+    'O:1\nE:4\nO:3\nE:8'
+  );
+  assert.equal(
+    normalizeOutputAnswer('  alpha   beta  \n  Gamma\t\n\n'),
+    '  alpha   beta\n  Gamma'
+  );
+  assert.notEqual(normalizeOutputAnswer('Start\nend'), normalizeOutputAnswer('Start\nEnd'));
+
+  // Activate Round 2 and verify quotas & multiline grading
+  const team = await localStore.registerTeam({
+    teamName: 'Output Masters',
+    collegeName: 'PSG Tech',
+    leaderName: 'Divya S',
+    leaderEmail: 'divya@psg.edu',
+    leaderPhone: '+91 98765 11111',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  const raw = JSON.parse(globalThis.localStorage.getItem('bughunt2026_local_state_v1'));
+  const r1Qs = raw.questions.filter((q) => q.round_id === 1);
+  const r2Qs = raw.questions.filter((q) => q.round_id === 2);
+
+  // Verify exact Round 1 quotas: 20 MCQs x 2 = 40 marks (8 easy, 8 medium, 4 hard, 4 options each)
+  assert.equal(r1Qs.length, 20);
+  assert.equal(r1Qs.filter((q) => q.difficulty === 'easy').length, 8);
+  assert.equal(r1Qs.filter((q) => q.difficulty === 'medium').length, 8);
+  assert.equal(r1Qs.filter((q) => q.difficulty === 'hard').length, 4);
+  assert.equal(r1Qs.reduce((sum, q) => sum + q.points, 0), 40);
+  for (const q of r1Qs) {
+    assert.equal(q.question_type, 'mcq');
+    assert.equal(q.points, 2);
+    assert.equal(q.options.length, 4);
+    assert.equal(q.options.filter((opt) => opt === q.correct_answer).length, 1);
+  }
+
+  // Verify exact Round 2 quotas: 10 multiline output prediction x 10 = 100 marks (3 easy, 4 medium, 3 hard)
+  assert.equal(r2Qs.length, 10);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'easy').length, 3);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'medium').length, 4);
+  assert.equal(r2Qs.filter((q) => q.difficulty === 'hard').length, 3);
+  assert.equal(r2Qs.reduce((sum, q) => sum + q.points, 0), 100);
+  for (const q of r2Qs) {
+    assert.equal(q.question_type, 'text');
+    assert.equal(q.case_sensitive, true);
+    assert.equal(q.points, 10);
+  }
+
+  // Open Round 2 without eliminating Round 1 team
+  raw.rounds = raw.rounds.map((r) =>
+    r.id === 2
+      ? {
+          ...r,
+          status: 'active',
+          starts_at: new Date().toISOString(),
+          ends_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+        }
+      : r
+  );
+  globalThis.localStorage.setItem('bughunt2026_local_state_v1', JSON.stringify(raw));
+
+  const r2Ws = localStore.getRoundWorkspace(team.id, 2);
+  assert.equal(r2Ws.questions.length, 10);
+
+  // Q1 with CRLF and trailing spaces/newlines -> graded 10 marks; Q2 wrong capitalization -> 0 marks; Q3 exact -> 10 marks
+  localStore.saveTeamAnswer(team.id, 2, r2Qs[0].id, 'O:1  \r\nE:4\t\r\nO:3 \r\nE:8\r\n\r\n');
+  localStore.saveTeamAnswer(team.id, 2, r2Qs[1].id, 'BETA-GAMMA\n4\ngamma | beta');
+  localStore.saveTeamAnswer(team.id, 2, r2Qs[2].id, 'a=14\nb=5  \n');
+
+  const r2Res = localStore.submitRoundAttempt(team.id, 2);
+  assert.equal(r2Res.score, 20);
+  assert.equal(r2Res.total_score, 20);
+
+  // Migration 007 static verification: 140 cap, normalization, 30 deterministic UUIDs, non-destructive & idempotent
+  const migration007 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '007_bug_spotter_and_output_master.sql'),
+    'utf8'
+  );
+  assert.match(migration007, /LEAST\(140/);
+  assert.match(migration007, /_normalize_output_answer/);
+  assert.match(migration007, /ON CONFLICT \(id\) DO UPDATE/);
+  assert.doesNotMatch(migration007, /DELETE FROM public\.(teams|questions|round_submissions|team_answers)/i);
+  const r1Uuids = migration007.match(/11111111-2026-4001-8001-0000000000\d{2}/g) ?? [];
+  const r2Uuids = migration007.match(/22222222-2026-4002-8002-0000000000\d{2}/g) ?? [];
+  assert.equal(new Set(r1Uuids).size, 20);
+  assert.equal(new Set(r2Uuids).size, 10);
+
+  // Multiline textarea verified in RoundArena and AdminDashboardPage; correct_answer never fetched in RoundArena
+  const arenaSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RoundArena.tsx'), 'utf8');
+  const adminSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminDashboardPage.tsx'), 'utf8');
+  assert.match(arenaSrc, /<textarea[\s\S]*answers\[currentQ\.id\]/);
+  assert.match(adminSrc, /questionDraft\.question_type === 'text'[\s\S]*?<textarea/);
+  assert.doesNotMatch(arenaSrc, /correct_answer/);
 });

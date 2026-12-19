@@ -420,7 +420,15 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
 
     if (dupNameErr) {
       console.error('Duplicate team_name check failed:', dupNameErr);
-      return jsonResponse({ error: 'Unable to verify team name availability.' }, 503);
+      const detail = [dupNameErr.code, dupNameErr.message].filter(Boolean).join(': ');
+      return jsonResponse(
+        {
+          error: detail
+            ? `Unable to verify team name availability (${detail}).`
+            : 'Unable to verify team name availability.',
+        },
+        503
+      );
     }
     if ((dupNameRows?.length ?? 0) > 0) {
       return jsonResponse(
@@ -437,7 +445,15 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
 
     if (dupEmailErr) {
       console.error('Duplicate leader_email check failed:', dupEmailErr);
-      return jsonResponse({ error: 'Unable to verify leader email availability.' }, 503);
+      const detail = [dupEmailErr.code, dupEmailErr.message].filter(Boolean).join(': ');
+      return jsonResponse(
+        {
+          error: detail
+            ? `Unable to verify leader email availability (${detail}).`
+            : 'Unable to verify leader email availability.',
+        },
+        503
+      );
     }
     if ((dupEmailRows?.length ?? 0) > 0) {
       return jsonResponse(

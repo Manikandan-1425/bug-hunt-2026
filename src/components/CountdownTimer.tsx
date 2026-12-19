@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 
 interface CountdownTimerProps {
@@ -17,6 +17,11 @@ export function CountdownTimer({
   onExpire,
 }: CountdownTimerProps) {
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  const onExpireRef = useRef(onExpire);
+
+  useEffect(() => {
+    onExpireRef.current = onExpire;
+  }, [onExpire]);
 
   useEffect(() => {
     let targetMs: number | null = null;
@@ -31,31 +36,37 @@ export function CountdownTimer({
       return;
     }
 
+    const maxDurationMs =
+      durationMinutes && durationMinutes > 0 ? durationMinutes * 60 * 1000 : null;
+
     let firedExpire = false;
     const tick = () => {
-      const diff = Math.max(0, targetMs! - Date.now());
+      let diff = Math.max(0, targetMs! - Date.now());
+      if (maxDurationMs !== null) {
+        diff = Math.min(diff, maxDurationMs);
+      }
       setRemainingMs(diff);
       if (diff === 0 && !firedExpire) {
         firedExpire = true;
-        onExpire?.();
+        onExpireRef.current?.();
       }
     };
 
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [endsAt, startedAt, durationMinutes, onExpire]);
+  }, [endsAt, startedAt, durationMinutes]);
 
   if (remainingMs === null) {
     return (
       <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs font-mono text-slate-300">
         <Clock className="w-3.5 h-3.5 text-cyan-400" />
-        <span>{durationMinutes ? `${durationMinutes}:00` : '--:--'}</span>
+        <span>{durationMinutes ? `${String(durationMinutes).padStart(2, '0')}:00` : '--:--'}</span>
       </div>
     );
   }
 
-  const totalSec = Math.floor(remainingMs / 1000);
+  const totalSec = Math.ceil(remainingMs / 1000);
   const hours = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;

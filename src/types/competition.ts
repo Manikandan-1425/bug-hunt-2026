@@ -37,6 +37,8 @@ export interface Round {
   max_score: number;
   starts_at: string | null;
   ends_at: string | null;
+  closed_at?: string | null;
+  close_reason?: 'manual' | 'expired' | null;
   updated_at?: string;
 }
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { competitionService } from '../services/competitionService';
 import type {
   Announcement,
@@ -52,14 +53,45 @@ export function TeamDashboardPage() {
 
   useEffect(() => {
     void loadDashboardData();
+
+    const timer = window.setInterval(() => {
+      void loadDashboardData();
+    }, 10000);
+
+    if (!isSupabaseConfigured || !supabase) {
+      return () => window.clearInterval(timer);
+    }
+
+    const channel = supabase
+      .channel('team-rounds-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rounds' },
+        () => {
+          void loadDashboardData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.clearInterval(timer);
+      void supabase?.removeChannel(channel);
+    };
   }, [loadDashboardData]);
 
   if (!team) return null;
 
-  const activeRound = rounds.find((r) => r.status === 'active');
+  const isRoundOpen = (r: Round) =>
+    r.status === 'active' && (!r.ends_at || new Date(r.ends_at).getTime() > Date.now());
+
+  const activeRound = rounds.find(isRoundOpen);
   const activeSubmission = activeRound
     ? submissions.find((s) => s.round_id === activeRound.id)
     : undefined;
+
+  const handleRoundExpired = () => {
+    void competitionService.syncExpiredRounds().then(() => loadDashboardData());
+  };
 
   const handleCopyTeamId = async () => {
     try {
@@ -113,6 +145,7 @@ export function TeamDashboardPage() {
               startedAt={activeSubmission?.started_at}
               durationMinutes={activeRound.duration_minutes}
               label={`R${activeRound.id} Timer`}
+              onExpire={handleRoundExpired}
             />
           )}
 
@@ -121,7 +154,7 @@ export function TeamDashboardPage() {
               Total Score
             </p>
             <p className="font-display text-2xl font-bold text-cyan-300">
-              {team.total_score} <span className="text-sm text-slate-500 font-normal">/ 150</span>
+              {team.total_score} <span className="text-sm text-slate-500 font-normal">/ 140</span>
             </p>
           </div>
 
@@ -148,7 +181,7 @@ export function TeamDashboardPage() {
               <span className="font-mono font-bold text-white">{lastSubmitBanner.score} pts</span>.
               Updated total score:{' '}
               <span className="font-mono font-bold text-cyan-300">
-                {lastSubmitBanner.total_score} / 150
+                {lastSubmitBanner.total_score} / 140
               </span>
               .
             </span>
@@ -168,8 +201,10 @@ export function TeamDashboardPage() {
         <RoundArena
           teamUuid={team.id}
           roundId={activeArenaRound}
+          liveRound={rounds.find((r) => r.id === activeArenaRound)}
           onClose={() => setActiveArenaRound(null)}
           onSubmitted={handleRoundSubmitted}
+          onRoundStateChange={loadDashboardData}
         />
       )}
 
@@ -182,7 +217,7 @@ export function TeamDashboardPage() {
               Competition Rounds
             </h2>
             <span className="text-xs font-mono text-slate-400">
-              R1: {team.round1_score} pts • R2: {team.round2_score} pts
+              R1: {team.round1_score}/40 • R2: {team.round2_score}/100 • All teams qualify for Round 2
               {team.manual_adjustment !== 0 && ` • Adj: ${team.manual_adjustment > 0 ? '+' : ''}${team.manual_adjustment}`}
             </span>
           </div>
@@ -196,7 +231,9 @@ export function TeamDashboardPage() {
               {rounds.map((round) => {
                 const sub = submissions.find((s) => s.round_id === round.id);
                 const isSubmitted = sub?.status === 'submitted';
-                const isActive = round.status === 'active';
+                const isActive = isRoundOpen(round);
+                const effectiveStatus =
+                  round.status === 'active' && !isActive ? 'completed' : round.status;
                 const roundScore = round.id === 1 ? team.round1_score : team.round2_score;
 
                 return (
@@ -220,7 +257,7 @@ export function TeamDashboardPage() {
                                 : 'bg-slate-800 text-slate-400 border-slate-700'
                           }`}
                         >
-                          {isSubmitted ? 'Submitted' : round.status}
+                          {isSubmitted ? 'Submitted' : effectiveStatus === 'completed' ? 'Closed' : effectiveStatus}
                         </span>
                       </div>
 
@@ -270,9 +307,9 @@ export function TeamDashboardPage() {
                     ) : (
                       <div className="w-full py-2.5 rounded-xl text-xs font-mono text-slate-400 bg-slate-900/80 border border-slate-800 inline-flex items-center justify-center gap-2">
                         <Lock className="w-3.5 h-3.5" />
-                        {round.status === 'paused'
+                        {effectiveStatus === 'paused'
                           ? 'Paused by Admin'
-                          : round.status === 'completed'
+                          : effectiveStatus === 'completed'
                             ? 'Round Closed'
                             : 'Waiting for Admin Start'}
                       </div>

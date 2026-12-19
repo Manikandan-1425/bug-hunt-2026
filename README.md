@@ -7,8 +7,8 @@ A full-stack cybersecurity and debugging competition management web application 
 - **Public Homepage (`/`)**: Event overview, two-round structure, rules & regulations, competition schedule, and quick navigation to Team Registration, Team Login, and Public Leaderboard (Team IDs are never exposed publicly).
 - **Team Registration (`/register`)**: Collects team name, college name, team leader details, up to 3 team members, and password, then automatically generates a unique `BH26-XXXXXX` Team ID.
 - **Team Login (`/login`)**: Authenticates teams using their unique Team ID and password.
-- **Team Dashboard (`/dashboard`)**: Displays team profile, round status, server-verified score out of 150, live countdown timer, announcements, and an interactive **Round Arena** with continuous **automatic answer saving** and **server-side score calculation**.
-- **Public Leaderboard (`/leaderboard`)**: Open to anyone without login; displays team rank, team name, college, round scores, and total score out of 150.
+- **Team Dashboard (`/dashboard`)**: Displays team profile, round status, server-verified score out of 140, live countdown timer, announcements, and an interactive **Round Arena** with continuous **automatic answer saving** and **server-side score calculation**.
+- **Public Leaderboard (`/leaderboard`)**: Open to anyone without login; displays team rank, team name, college, round scores, and total score out of 140.
 - **Secure Admin Portal (`/admin/login` & `/admin`)**: Separate administrator authentication verified against `admin_users` in Supabase (zero hardcoded credentials). Supports managing rounds, teams, questions, scores, announcements, leaderboard inspection, and CSV/JSON results export.
 
 ## Local Development
@@ -30,7 +30,10 @@ A full-stack cybersecurity and debugging competition management web application 
    - `supabase/migrations/001_initial_schema.sql` (creates core tables, hardened RLS policies, internal Team ID generator, auto-save RPC, and server-side scoring RPCs)
    - `supabase/migrations/002_team_login_rate_limiting.sql` (creates `login_rate_limits` and the atomic `service_role`-only login rate-limiting RPCs)
    - `supabase/migrations/003_team_registration_hardening.sql` (adds case-insensitive unique indexes on `team_name`/`leader_email`, registration rate-limiting RPC, and locks down direct client registration RPC)
-   - `supabase/seed_questions.sql` (optional starter Round 1 & Round 2 questions totaling 150 points)
+   - `supabase/migrations/004_round1_30min_duration.sql` (sets Round 1 duration to 30 minutes)
+   - `supabase/migrations/005_restore_table_grants.sql` (restores table grants while enforcing RLS)
+   - `supabase/migrations/006_round_sync_and_auto_close.sql` (enables Supabase Realtime on `rounds`, manual `Close Round`, and `00:00` auto-close)
+   - `supabase/migrations/007_bug_spotter_and_output_master.sql` (sets Round 1 Bug Spotter = 40 marks / 20 MCQs, Round 2 Output Master = 100 marks / 10 multiline output challenges, 140-mark cap, normalization, and idempotent 30-question seed)
 3. Configure the dedicated `RATE_LIMIT_SECRET` server-side secret and deploy both public Edge Functions:
    ```bash
    supabase secrets set RATE_LIMIT_SECRET=<64-char-random-hex-secret>

@@ -29,9 +29,9 @@ const RULES = [
       'Upon successful registration, the system assigns a unique Team ID paired with your chosen password. Store it safely — it is required for Team Login and is never shown publicly.',
   },
   {
-    title: 'Two-Round Architecture (150 Max Score)',
+    title: 'Two-Round Architecture (140 Max Marks)',
     detail:
-      'Round 1 carries up to 60 points (Recon & Triage) and Round 2 carries up to 90 points (Deep Exploit & Patch), totaling a strict server-enforced cap of 150 points.',
+      'Round 1 (Bug Spotter) carries 40 marks across 20 MCQs (2 marks each, 30 min). Round 2 (Output Master) carries 100 marks across 10 multiline output prediction questions (10 marks each, 30 min). All teams qualify for Round 2 with no elimination.',
   },
   {
     title: 'Auto-Save & Server-Side Grading',
@@ -69,20 +69,20 @@ export function HomePage() {
     },
     {
       phase: 'Phase 02',
-      window: `${rounds[0]?.duration_minutes ?? 45} Minutes • ${rounds[0]?.max_score ?? 60} Pts`,
-      title: rounds[0]?.title ?? 'Round 1: Recon & Triage',
+      window: `${rounds[0]?.duration_minutes ?? 30} Minutes • ${rounds[0]?.max_score ?? 40} Marks`,
+      title: rounds[0]?.title ?? 'ROUND 1 – BUG SPOTTER',
       detail:
         rounds[0]?.description ??
-        'Syntax diagnostics, control-flow anomalies, output forensics, and secure code checks.',
+        '20 MCQ challenges (8 Easy, 8 Medium, 4 Hard • 2 marks each) testing debugging precision.',
       status: rounds[0]?.status ?? 'upcoming',
     },
     {
       phase: 'Phase 03',
-      window: `${rounds[1]?.duration_minutes ?? 60} Minutes • ${rounds[1]?.max_score ?? 90} Pts`,
-      title: rounds[1]?.title ?? 'Round 2: Deep Exploit & Patch',
+      window: `${rounds[1]?.duration_minutes ?? 30} Minutes • ${rounds[1]?.max_score ?? 100} Marks`,
+      title: rounds[1]?.title ?? 'ROUND 2 – OUTPUT MASTER',
       detail:
         rounds[1]?.description ??
-        'Security vulnerability hunting, concurrency flaws, injection vectors, and root-cause remediation.',
+        '10 multiline output prediction challenges (3 Easy, 4 Medium, 3 Hard • 10 marks each). All teams qualify.',
       status: rounds[1]?.status ?? 'upcoming',
     },
     {
@@ -118,10 +118,10 @@ export function HomePage() {
               </h1>
 
               <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
-                Enter the high-intensity debugging and application security battlefield. Diagnose
-                broken logic, expose hidden vulnerabilities, and patch production-grade flaws
-                across two timed rounds for a maximum score of{' '}
-                <span className="text-cyan-300 font-semibold">150 points</span>.
+                Enter the high-intensity debugging and application security battlefield. Spot
+                hidden bugs in Round 1 and predict exact console outputs in Round 2 across 30
+                challenges (30 minutes each, no elimination) for a maximum score of{' '}
+                <span className="text-cyan-300 font-semibold">140 marks</span>.
               </p>
 
               {/* Required Action Buttons */}
@@ -169,12 +169,12 @@ export function HomePage() {
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Rounds</p>
                     <p className="font-display text-2xl font-bold text-white mt-1">02</p>
-                    <p className="text-[11px] text-cyan-300/80 mt-0.5">Triage &amp; Exploit</p>
+                    <p className="text-[11px] text-cyan-300/80 mt-0.5">No Elimination</p>
                   </div>
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
-                    <p className="text-xs font-mono text-slate-400 uppercase">Max Score</p>
-                    <p className="font-display text-2xl font-bold text-cyan-300 mt-1">150</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Server-Verified</p>
+                    <p className="text-xs font-mono text-slate-400 uppercase">Max Marks</p>
+                    <p className="font-display text-2xl font-bold text-cyan-300 mt-1">140</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">30 Challenges Total</p>
                   </div>
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Auto-Save</p>
@@ -232,12 +232,12 @@ export function HomePage() {
               <Cpu className="w-5 h-5 text-sky-300" />
             </div>
             <h3 className="font-display text-lg font-semibold text-white">
-              Two Escalating Rounds
+              Two Non-Elimination Rounds
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Round 1 tests rapid triage and diagnostic precision (60 pts). Round 2 escalates to
-              deep security audits and architectural root-cause analysis (90 pts) for 150 total
-              points.
+              Round 1 (Bug Spotter) scores 20 MCQs for 40 marks in 30 minutes. Every registered
+              team qualifies for Round 2 (Output Master): 10 output prediction challenges worth 100
+              marks in 30 minutes (140 total marks).
             </p>
           </div>
 

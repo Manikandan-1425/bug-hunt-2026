@@ -10,18 +10,28 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { competitionService } from '../services/competitionService';
-import type { RoundWorkspace, SubmitRoundResult } from '../types/competition';
+import type { Round, RoundWorkspace, SubmitRoundResult } from '../types/competition';
 import { CountdownTimer } from './CountdownTimer';
 
 interface RoundArenaProps {
   teamUuid: string;
   roundId: 1 | 2;
+  liveRound?: Round;
   onClose: () => void;
   onSubmitted: (result: SubmitRoundResult) => void;
+  onRoundStateChange?: () => void;
 }
 
-export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundArenaProps) {
+export function RoundArena({
+  teamUuid,
+  roundId,
+  liveRound,
+  onClose,
+  onSubmitted,
+  onRoundStateChange,
+}: RoundArenaProps) {
   const [workspace, setWorkspace] = useState<RoundWorkspace | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [activeIndex, setActiveIndex] = useState(0);
@@ -33,10 +43,34 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
   const [submitting, setSubmitting] = useState(false);
 
   const debounceTimers = useRef<Record<string, number>>({});
+  const answersRef = useRef<Record<string, string>>({});
+  const onRoundStateChangeRef = useRef(onRoundStateChange);
+  const autoExpireTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    onRoundStateChangeRef.current = onRoundStateChange;
+  }, [onRoundStateChange]);
+
+  useEffect(() => {
+    if (workspace?.round.status === 'active') {
+      autoExpireTriggeredRef.current = false;
+    }
+  }, [workspace?.round.ends_at, workspace?.round.status]);
+
+  // Sync live round state pushed from TeamDashboardPage
+  useEffect(() => {
+    if (!liveRound) return;
+    setWorkspace((prev) => (prev ? { ...prev, round: liveRound } : prev));
+  }, [liveRound]);
 
   useEffect(() => {
     let active = true;
     const timers = debounceTimers.current;
+    autoExpireTriggeredRef.current = false;
     setLoading(true);
     competitionService
       .getRoundWorkspace(teamUuid, roundId)
@@ -53,8 +87,48 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
         if (active) setLoading(false);
       });
 
+    // Polling + Realtime sync inside the arena so Close Round locks editing immediately
+    const syncRound = async () => {
+      try {
+        const rounds = await competitionService.getRounds();
+        const latest = rounds.find((r) => r.id === roundId);
+        if (!active || !latest) return;
+        setWorkspace((prev) => (prev ? { ...prev, round: latest } : prev));
+      } catch {
+        // ignore transient errors
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      void syncRound();
+    }, 10000);
+
+    const channel =
+      isSupabaseConfigured && supabase
+        ? supabase
+            .channel(`arena-round-${roundId}`)
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'rounds',
+                filter: `id=eq.${roundId}`,
+              },
+              () => {
+                void syncRound();
+                onRoundStateChangeRef.current?.();
+              }
+            )
+            .subscribe()
+        : null;
+
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
+      if (channel && supabase) {
+        void supabase.removeChannel(channel);
+      }
       Object.values(timers).forEach((t) => window.clearTimeout(t));
     };
   }, [teamUuid, roundId]);
@@ -110,19 +184,58 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
               teamUuid,
               roundId,
               qId,
-              answers[qId] ?? ''
+              answersRef.current[qId] ?? ''
             );
           })
         );
       }
 
       const result = await competitionService.submitRoundAttempt(teamUuid, roundId);
+      setConfirmSubmit(false);
       onSubmitted(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit round.');
       setSubmitting(false);
+      setConfirmSubmit(false);
     }
   };
+
+  const handleTimerExpire = useCallback(async () => {
+    if (autoExpireTriggeredRef.current) return;
+    autoExpireTriggeredRef.current = true;
+
+    try {
+      const pendingKeys = Object.keys(debounceTimers.current);
+      await Promise.all(
+        pendingKeys.map(async (qId) => {
+          window.clearTimeout(debounceTimers.current[qId]);
+          delete debounceTimers.current[qId];
+          await competitionService
+            .saveTeamAnswer(teamUuid, roundId, qId, answersRef.current[qId] ?? '')
+            .catch(() => undefined);
+        })
+      );
+
+      if (workspace?.submission?.status !== 'submitted' && workspace?.round.close_reason !== 'manual') {
+        try {
+          const result = await competitionService.submitRoundAttempt(teamUuid, roundId);
+          await competitionService.syncExpiredRounds().catch(() => undefined);
+          onSubmitted(result);
+          return;
+        } catch {
+          // If round was already closed manually, just sync state
+        }
+      }
+
+      await competitionService.syncExpiredRounds().catch(() => undefined);
+      setWorkspace((prev) =>
+        prev ? { ...prev, round: { ...prev.round, status: 'completed' } } : prev
+      );
+      onRoundStateChangeRef.current?.();
+    } catch {
+      // ignore transient expiry errors
+    }
+  }, [teamUuid, roundId, workspace?.submission?.status, workspace?.round.close_reason, onSubmitted]);
 
   if (loading) {
     return (
@@ -149,7 +262,11 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
   }
 
   const isSubmitted = workspace.submission?.status === 'submitted';
-  const isEditable = workspace.round.status === 'active' && !isSubmitted;
+  const isTimeExpired = Boolean(
+    workspace.round.ends_at && Date.now() >= new Date(workspace.round.ends_at).getTime()
+  );
+  const isClosed = workspace.round.status === 'completed' || isTimeExpired;
+  const isEditable = workspace.round.status === 'active' && !isClosed && !isSubmitted;
   const questions = workspace.questions;
   const currentQ = questions[activeIndex];
   const answeredCount = questions.filter((q) => (answers[q.id] ?? '').trim().length > 0).length;
@@ -199,6 +316,7 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
             endsAt={workspace.round.ends_at}
             startedAt={workspace.submission?.started_at}
             durationMinutes={workspace.round.duration_minutes}
+            onExpire={() => void handleTimerExpire()}
           />
 
           <button
@@ -218,6 +336,17 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
         </div>
       )}
 
+      {isClosed && !isSubmitted && (
+        <div className="px-5 py-3.5 bg-rose-500/15 border-b border-rose-500/35 flex items-center justify-between text-sm text-rose-200">
+          <span>
+            {workspace.round.close_reason === 'manual'
+              ? `Round ${roundId} has been closed by the administrator. Further answers and submissions are blocked.`
+              : `Round ${roundId} time has ended (00:00). Submissions are now closed.`}
+          </span>
+          <span className="text-xs font-mono text-rose-300">Locked</span>
+        </div>
+      )}
+
       {isSubmitted && (
         <div className="px-5 py-3.5 bg-emerald-500/10 border-b border-emerald-500/25 flex items-center justify-between text-sm text-emerald-200">
           <span className="inline-flex items-center gap-2">
@@ -232,8 +361,12 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
       )}
 
       {questions.length === 0 ? (
-        <div className="p-10 text-center text-slate-400 text-sm">
-          No challenges have been published for Round {roundId} yet.
+        <div className="p-10 text-center space-y-2 text-slate-400 text-sm">
+          <p>No challenges have been published for Round {roundId} yet.</p>
+          <p className="text-xs text-slate-500">
+            The administrator must add questions for Round {roundId} in Admin Console → Questions (or run Migration 007 /{' '}
+            <code className="font-mono text-cyan-300">supabase/seed_questions.sql</code>).
+          </p>
         </div>
       ) : (
         <div className="grid lg:grid-cols-12">
@@ -350,14 +483,22 @@ export function RoundArena({ teamUuid, roundId, onClose, onSubmitted }: RoundAre
                   })}
                 </div>
               ) : (
-                <input
-                  type="text"
-                  disabled={!isEditable}
-                  value={answers[currentQ.id] ?? ''}
-                  onChange={(e) => handleAnswerChange(currentQ.id, e.target.value, false)}
-                  placeholder="Type your exact answer here..."
-                  className="w-full px-4 py-3 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm font-mono text-cyan-200 disabled:opacity-70"
-                />
+                <div className="space-y-2">
+                  <textarea
+                    rows={6}
+                    spellCheck={false}
+                    disabled={!isEditable}
+                    value={answers[currentQ.id] ?? ''}
+                    onChange={(e) => handleAnswerChange(currentQ.id, e.target.value, false)}
+                    placeholder={
+                      'Enter exact console output line by line...\nWindows/Linux line endings and trailing whitespace are normalized automatically.'
+                    }
+                    className="w-full px-4 py-3 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm font-mono text-cyan-200 leading-relaxed resize-y disabled:opacity-70"
+                  />
+                  <p className="text-[11px] font-mono text-slate-500">
+                    Preserve line breaks, internal spaces, and capitalization. Line endings and trailing whitespace are normalized automatically.
+                  </p>
+                </div>
               )}
             </div>
 

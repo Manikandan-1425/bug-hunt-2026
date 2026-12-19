@@ -61,7 +61,7 @@ export function PublicLeaderboardPage() {
             Public Leaderboard
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Official server-verified rankings out of 150 maximum points. Open to everyone without login.
+            Official server-verified rankings out of 140 maximum marks. All teams compete across both rounds with no elimination.
           </p>
         </div>
 
@@ -117,7 +117,7 @@ export function PublicLeaderboardPage() {
                     Rank #{team.rank}
                   </span>
                   <span className="font-mono text-xs text-slate-400">
-                    {team.total_score} / 150 pts
+                    {team.total_score} / 140 pts
                   </span>
                 </div>
                 <div>
@@ -228,7 +228,7 @@ export function PublicLeaderboardPage() {
                     </td>
                     <td className="py-3.5 px-5 text-right font-mono font-bold text-cyan-300">
                       {entry.total_score}{' '}
-                      <span className="text-slate-500 font-normal text-xs">/ 150</span>
+                      <span className="text-slate-500 font-normal text-xs">/ 140</span>
                     </td>
                   </tr>
                 ))}
