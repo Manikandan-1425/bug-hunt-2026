@@ -67,10 +67,10 @@ const DEFAULT_ROUNDS: Round[] = [
   },
   {
     id: 2,
-    title: 'ROUND 2 – OUTPUT MASTER',
+    title: 'ROUND 2 – DEBUG SPRINT',
     subtitle: '20 Output Prediction Problems • 5 Marks Each • 60 Minutes',
     description:
-      'Predict the exact multiline console output for 20 code challenges (6 Easy, 8 Medium, 6 Hard • 5 marks each). All teams qualify with no elimination.',
+      'Predict the exact multiline console output for 20 code challenges (6 Easy, 8 Medium, 6 Hard • 5 marks each). 5 teams are eliminated after Round 2.',
     status: 'upcoming',
     duration_minutes: 60,
     max_score: 100,
@@ -524,7 +524,7 @@ const DEFAULT_QUESTIONS: QuestionAdmin[] = [
     points: 2,
   },
 
-  // ROUND 2: OUTPUT MASTER (20 multiline output prediction questions x 5 marks = 100 marks | 6 Easy, 8 Medium, 6 Hard)
+  // ROUND 2: DEBUG SPRINT (20 multiline output prediction questions x 5 marks = 100 marks | 6 Easy, 8 Medium, 6 Hard)
   {
     id: '22222222-2026-4002-8002-000000000001',
     round_id: 2,
@@ -868,7 +868,7 @@ const DEFAULT_ANNOUNCEMENTS: Announcement[] = [
   {
     id: 'ann-1',
     title: 'Welcome to BUG HUNT 2026',
-    body: 'Save your generated Team ID right after registration. Round 1 – Bug Spotter (20 MCQs, 40 marks, 30 min) and Round 2 – Output Master (20 output predictions, 100 marks, 60 min) total 140 marks. All teams qualify for Round 2.',
+    body: 'Save your generated Team ID right after registration. Round 1 – Bug Spotter (20 MCQs, 40 marks, 30 min) and Round 2 – Debug Sprint (20 output predictions, 100 marks, 60 min) total 140 marks. 5 teams are eliminated after Round 2.',
     priority: 'info',
     pinned: true,
     created_at: new Date().toISOString(),
@@ -1253,9 +1253,10 @@ export const localStore = {
       leader_phone: payload.leaderPhone.trim(),
       members: payload.members
         .filter((m) => m.name.trim().length > 0)
+        .slice(0, 1)
         .map((m) => ({
           name: m.name.trim(),
-          email: m.email.trim(),
+          email: (m.email ?? '').trim(),
           role: 'Member',
         })),
       round1_score: 0,

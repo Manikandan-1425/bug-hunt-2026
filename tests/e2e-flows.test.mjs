@@ -1094,3 +1094,79 @@ test('Per-team random question allocation, MCQ option shuffle, re-login persiste
   assert.match(mig010, /admin_get_team_attempt_review/);
   assert.doesNotMatch(mig010, /DELETE FROM public\.(teams|rounds|questions|round_submissions|team_answers)/i);
 });
+
+test('8. Debug Sprint rename, rules & scoring copy updates, and 2-member name-only registration', async () => {
+  const { registerHandler } = createMockEdgeHarness();
+  const makeReq = (body) =>
+    new Request('https://example.supabase.co/functions/v1/team-register', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '203.0.113.44',
+      },
+      body: JSON.stringify(body),
+    });
+
+  // Member 2 with only name (empty email, no phone) succeeds
+  const okRes = await registerHandler(
+    makeReq({
+      team_name: 'Sprint Duo',
+      college_name: 'Cyber Inst',
+      leader_name: 'Arun Kumar',
+      leader_email: 'arun_duo@cyber.edu',
+      leader_phone: '+91 9876543299',
+      members: [{ name: 'Deepak Raj', email: '' }],
+      password: 'Password123!',
+    }),
+    { remoteAddr: { transport: 'tcp', hostname: '203.0.113.44', port: 1234 } }
+  );
+  assert.equal(okRes.status, 201);
+  const okJson = await okRes.json();
+  assert.equal(okJson.team.members.length, 1);
+  assert.equal(okJson.team.members[0].name, 'Deepak Raj');
+  assert.equal(okJson.team.members[0].email, '');
+
+  // More than 1 additional member (>2 total members) rejected
+  const tooManyRes = await registerHandler(
+    makeReq({
+      team_name: 'Trio Squad',
+      college_name: 'Cyber Inst',
+      leader_name: 'Sam',
+      leader_email: 'sam_trio@cyber.edu',
+      leader_phone: '+91 9876543288',
+      members: [
+        { name: 'Member Two', email: '' },
+        { name: 'Member Three', email: '' },
+      ],
+      password: 'Password123!',
+    }),
+    { remoteAddr: { transport: 'tcp', hostname: '203.0.113.44', port: 1234 } }
+  );
+  assert.equal(tooManyRes.status, 400);
+
+  const homeSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'HomePage.tsx'), 'utf8');
+  const regSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'RegisterPage.tsx'), 'utf8');
+  const lbSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'PublicLeaderboardPage.tsx'), 'utf8');
+  const localSrc = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'localStore.ts'), 'utf8');
+  const mig011 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '011_round2_debug_sprint.sql'),
+    'utf8'
+  );
+
+  assert.match(homeSrc, /ROUND 2 – DEBUG SPRINT/);
+  assert.match(homeSrc, /Debug Sprint/);
+  assert.match(homeSrc, /5 teams are eliminated after Round 2/i);
+  assert.doesNotMatch(homeSrc, /Output Master/i);
+  assert.doesNotMatch(homeSrc, /Team Composition/i);
+  assert.doesNotMatch(homeSrc, /Server-Side/i);
+  assert.doesNotMatch(homeSrc, /<p[^>]*>\s*Scoring\s*<\/p>/i);
+  assert.doesNotMatch(homeSrc, /No Elimination/i);
+
+  assert.match(regSrc, /Member 2 Full Name/);
+  assert.doesNotMatch(regSrc, /Add Member/);
+  assert.doesNotMatch(regSrc, /Member.*Email/);
+
+  assert.match(lbSrc, /5 teams are eliminated after Round 2/i);
+  assert.match(localSrc, /ROUND 2 – DEBUG SPRINT/);
+  assert.match(mig011, /ROUND 2 – DEBUG SPRINT/);
+});

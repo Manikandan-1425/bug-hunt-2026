@@ -19,11 +19,6 @@ import type { Round } from '../types/competition';
 
 const RULES = [
   {
-    title: 'Team Composition',
-    detail:
-      'Each team may consist of 1 Team Leader and up to 3 additional members from the same college or institution. Multiple registrations for the same team name are blocked.',
-  },
-  {
     title: 'Unique Team Credential',
     detail:
       'Upon successful registration, the system assigns a unique Team ID paired with your chosen password. Store it safely — it is required for Team Login and is never shown publicly.',
@@ -31,17 +26,17 @@ const RULES = [
   {
     title: 'Two-Round Architecture (140 Max Marks)',
     detail:
-      'Round 1 (Bug Spotter) carries 40 marks across 20 MCQs (2 marks each, 30 min). Round 2 (Output Master) carries 100 marks across 20 multiline output prediction questions (5 marks each, 60 min). All teams qualify for Round 2 with no elimination.',
+      'Round 1 (Bug Spotter) carries 40 marks across 20 MCQs (2 marks each, 30 min). Round 2 (Debug Sprint) carries 100 marks across 20 multiline output prediction questions (5 marks each, 60 min). 5 teams are eliminated after Round 2.',
   },
   {
-    title: 'Auto-Save & Server-Side Grading',
+    title: 'Automatic Answer Saving',
     detail:
-      'Every answer auto-saves continuously while a round is active. Final scores are calculated exclusively on the server upon submission; client-side tampering is impossible.',
+      'Every answer auto-saves continuously while a round is active so your progress is safely preserved across page refreshes and connection drops.',
   },
   {
     title: 'Tie-Breaker & Fair Play Policy',
     detail:
-      'Ties in total score are broken by earliest final submission timestamp. Automated scraping, brute-forcing endpoints, or sharing challenge payloads across teams results in disqualification.',
+      'Ties are broken by earliest final submission timestamp. Automated scraping, brute-forcing endpoints, or sharing challenge payloads across teams results in disqualification.',
   },
 ];
 
@@ -79,17 +74,17 @@ export function HomePage() {
     {
       phase: 'Phase 03',
       window: `${rounds[1]?.duration_minutes ?? 60} Minutes • ${rounds[1]?.max_score ?? 100} Marks`,
-      title: rounds[1]?.title ?? 'ROUND 2 – OUTPUT MASTER',
+      title: rounds[1]?.title ?? 'ROUND 2 – DEBUG SPRINT',
       detail:
         rounds[1]?.description ??
-        '20 multiline output prediction challenges (6 Easy, 8 Medium, 6 Hard • 5 marks each). All teams qualify.',
+        '20 multiline output prediction challenges (6 Easy, 8 Medium, 6 Hard • 5 marks each). 5 teams are eliminated after Round 2.',
       status: rounds[1]?.status ?? 'upcoming',
     },
     {
       phase: 'Phase 04',
       window: 'Post-Competition',
-      title: 'Final Server Audit & Leaderboard Lock',
-      detail: 'Final server-side score verification and official public leaderboard publication.',
+      title: 'Final Audit & Leaderboard Lock',
+      detail: 'Final verification and official public leaderboard publication.',
       status: 'Scheduled',
     },
   ];
@@ -119,9 +114,10 @@ export function HomePage() {
 
               <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
                 Enter the high-intensity debugging and application security battlefield. Spot
-                hidden bugs in Round 1 and predict exact console outputs in Round 2 across 40
-                challenges (no elimination) for a maximum score of{' '}
-                <span className="text-cyan-300 font-semibold">140 marks</span>.
+                hidden bugs in Round 1 and predict exact console outputs in Round 2 (Debug Sprint)
+                across 40 challenges for a maximum of{' '}
+                <span className="text-cyan-300 font-semibold">140 marks</span>. 5 teams are
+                eliminated after Round 2.
               </p>
 
               {/* Required Action Buttons */}
@@ -165,11 +161,11 @@ export function HomePage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Rounds</p>
                     <p className="font-display text-2xl font-bold text-white mt-1">02</p>
-                    <p className="text-[11px] text-cyan-300/80 mt-0.5">No Elimination</p>
+                    <p className="text-[11px] text-cyan-300/80 mt-0.5">5 Eliminated After R2</p>
                   </div>
                   <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
                     <p className="text-xs font-mono text-slate-400 uppercase">Max Marks</p>
@@ -180,11 +176,6 @@ export function HomePage() {
                     <p className="text-xs font-mono text-slate-400 uppercase">Auto-Save</p>
                     <p className="font-display text-lg font-bold text-emerald-300 mt-1">Enabled</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Zero Progress Loss</p>
-                  </div>
-                  <div className="rounded-xl bg-[#050a18] border border-slate-800 p-4">
-                    <p className="text-xs font-mono text-slate-400 uppercase">Scoring</p>
-                    <p className="font-display text-lg font-bold text-sky-300 mt-1">Server-Side</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Tamper-Proof RPC</p>
                   </div>
                 </div>
 
@@ -232,12 +223,12 @@ export function HomePage() {
               <Cpu className="w-5 h-5 text-sky-300" />
             </div>
             <h3 className="font-display text-lg font-semibold text-white">
-              Two Non-Elimination Rounds
+              Two-Round Arena
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Round 1 (Bug Spotter) scores 20 MCQs for 40 marks in 30 minutes. Every registered
-              team qualifies for Round 2 (Output Master): 20 output prediction challenges worth 100
-              marks in 60 minutes (140 total marks).
+              Round 1 (Bug Spotter) features 20 MCQs for 40 marks in 30 minutes. Round 2 (Debug
+              Sprint) features 20 output prediction challenges worth 100 marks in 60 minutes (140
+              total marks). 5 teams are eliminated after Round 2.
             </p>
           </div>
 
@@ -249,8 +240,8 @@ export function HomePage() {
               Zero-Trust Integrity
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Answer keys never leave the database. Every team submission is graded atomically on
-              the server, backed by continuous answer auto-saving and live countdown timers.
+              Answer keys never leave the database. Every team attempt is backed by continuous
+              answer auto-saving, randomized challenge allocation, and live countdown timers.
             </p>
           </div>
         </div>

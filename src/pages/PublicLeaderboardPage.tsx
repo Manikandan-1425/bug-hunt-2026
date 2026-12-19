@@ -61,7 +61,7 @@ export function PublicLeaderboardPage() {
             Public Leaderboard
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Official server-verified rankings out of 140 maximum marks. All teams compete across both rounds with no elimination.
+            Official competition standings out of 140 maximum marks. 5 teams are eliminated after Round 2.
           </p>
         </div>
 

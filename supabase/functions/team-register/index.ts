@@ -220,8 +220,8 @@ function validatePayload(body: Record<string, unknown>): {
   }
 
   const rawMembers = body.members === undefined ? [] : body.members;
-  if (!Array.isArray(rawMembers) || rawMembers.length > 3) {
-    return { ok: false, error: 'You may register at most 3 additional team members.' };
+  if (!Array.isArray(rawMembers) || rawMembers.length > 1) {
+    return { ok: false, error: 'Each team may have at most 2 members (Team Leader + 1 Member).' };
   }
 
   const members: SanitizedMember[] = [];

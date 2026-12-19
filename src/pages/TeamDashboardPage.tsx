@@ -215,7 +215,7 @@ export function TeamDashboardPage() {
           <div className="flex items-center gap-3 text-sm text-emerald-100">
             <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />
             <span>
-              <strong>Round {lastSubmitBanner.round_id} graded server-side!</strong> Scored{' '}
+              <strong>Round {lastSubmitBanner.round_id} submitted!</strong> Scored{' '}
               <span className="font-mono font-bold text-white">{lastSubmitBanner.score} pts</span>.
               Updated total score:{' '}
               <span className="font-mono font-bold text-cyan-300">

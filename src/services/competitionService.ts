@@ -104,9 +104,10 @@ export const competitionService = {
 
     const cleanMembers = payload.members
       .filter((m) => m.name.trim().length > 0)
+      .slice(0, 1)
       .map((m) => ({
         name: m.name.trim(),
-        email: m.email.trim(),
+        email: (m.email ?? '').trim(),
         role: 'Member',
       }));
 

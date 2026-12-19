@@ -6,20 +6,13 @@ import {
   Check,
   Copy,
   KeyRound,
-  Plus,
   ShieldCheck,
-  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { competitionService } from '../services/competitionService';
 import type { Team } from '../types/competition';
-
-interface MemberFormRow {
-  name: string;
-  email: string;
-}
 
 export function RegisterPage() {
   const { setTeam } = useAuth();
@@ -28,28 +21,13 @@ export function RegisterPage() {
   const [leaderName, setLeaderName] = useState('');
   const [leaderEmail, setLeaderEmail] = useState('');
   const [leaderPhone, setLeaderPhone] = useState('');
-  const [members, setMembers] = useState<MemberFormRow[]>([{ name: '', email: '' }]);
+  const [member2Name, setMember2Name] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdTeam, setCreatedTeam] = useState<Team | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const addMember = () => {
-    if (members.length >= 3) return;
-    setMembers((prev) => [...prev, { name: '', email: '' }]);
-  };
-
-  const removeMember = (idx: number) => {
-    setMembers((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const updateMember = (idx: number, field: keyof MemberFormRow, value: string) => {
-    setMembers((prev) =>
-      prev.map((m, i) => (i === idx ? { ...m, [field]: value } : m))
-    );
-  };
 
   const handleCopyId = async () => {
     if (!createdTeam) return;
@@ -78,17 +56,9 @@ export function RegisterPage() {
       setError('All team leader details (name, email, phone) are required.');
       return;
     }
-    for (let i = 0; i < members.length; i++) {
-      const mName = members[i].name.trim();
-      const mEmail = members[i].email.trim();
-      if (mEmail && !mName) {
-        setError(`Please enter a full name for Member ${i + 1}.`);
-        return;
-      }
-      if (mName && mName.length < 2) {
-        setError(`Member ${i + 1} name must be at least 2 characters.`);
-        return;
-      }
+    if (member2Name.trim().length < 2) {
+      setError('Member 2 full name must be at least 2 characters.');
+      return;
     }
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
@@ -107,7 +77,7 @@ export function RegisterPage() {
         leaderName,
         leaderEmail,
         leaderPhone,
-        members,
+        members: [{ name: member2Name.trim(), email: '' }],
         password,
       });
       setTeam(team);
@@ -293,63 +263,30 @@ export function RegisterPage() {
           </div>
         </section>
 
-        {/* Team Members */}
+        {/* Team Member 2 */}
         <section className="space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
               <Users className="w-4 h-4 text-cyan-400" />
-              3. Team Members{' '}
-              <span className="text-xs font-normal text-slate-400">(Up to 3 additional)</span>
+              3. Member 2 Details
             </h2>
-            {members.length < 3 && (
-              <button
-                type="button"
-                onClick={addMember}
-                className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-mono text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Member
-              </button>
-            )}
+            <span className="text-xs font-mono text-slate-400">2 Members per Team</span>
           </div>
 
-          {members.length === 0 ? (
-            <p className="text-xs text-slate-400">
-              Competing solo as Team Leader. Click "Add Member" if you have teammates.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {members.map((member, idx) => (
-                <div
-                  key={idx}
-                  className="grid sm:grid-cols-12 gap-3 items-center p-3.5 rounded-xl bg-[#050a17] border border-slate-800"
-                >
-                  <input
-                    type="text"
-                    value={member.name}
-                    onChange={(e) => updateMember(idx, 'name', e.target.value)}
-                    placeholder={`Member ${idx + 1} Full Name`}
-                    className="sm:col-span-5 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-                  />
-                  <input
-                    type="email"
-                    value={member.email}
-                    onChange={(e) => updateMember(idx, 'email', e.target.value)}
-                    placeholder={`Member ${idx + 1} Email`}
-                    className="sm:col-span-6 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Remove member"
-                    onClick={() => removeMember(idx)}
-                    className="sm:col-span-1 p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 flex justify-center cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
+              Member 2 Full Name *
+            </span>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={member2Name}
+              onChange={(e) => setMember2Name(e.target.value)}
+              placeholder="e.g. Priya Nair"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
+            />
+          </label>
         </section>
 
         {/* Password */}

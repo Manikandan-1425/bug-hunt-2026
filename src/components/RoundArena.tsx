@@ -558,7 +558,7 @@ export function RoundArena({
         <div className="px-5 py-3.5 bg-emerald-500/10 border-b border-emerald-500/25 flex items-center justify-between text-sm text-emerald-200">
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            Attempt Submitted — Round {roundId} graded server-side:
+            Attempt Submitted — Round {roundId} score:
             <strong className="font-mono text-white">
               {workspace.submission?.score ?? 0} / {workspace.round.max_score} pts
             </strong>
@@ -748,8 +748,7 @@ export function RoundArena({
               <strong className="text-cyan-300">
                 {answeredCount} of {questions.length}
               </strong>{' '}
-              challenges. Once submitted, your answers are locked and graded immediately on the
-              server.
+              challenges. Once submitted, your answers are locked and cannot be modified.
             </p>
             <div className="flex items-center justify-end gap-3">
               <button
@@ -766,7 +765,7 @@ export function RoundArena({
                 onClick={() => void handleFinalSubmit()}
                 className="neon-btn px-5 py-2 rounded-xl text-sm font-semibold text-slate-950 cursor-pointer disabled:opacity-60"
               >
-                {submitting ? 'Grading Server-Side...' : 'Confirm & Submit'}
+                {submitting ? 'Submitting...' : 'Confirm & Submit'}
               </button>
             </div>
           </div>
