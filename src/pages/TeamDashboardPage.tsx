@@ -415,19 +415,26 @@ export function TeamDashboardPage() {
             </div>
           )}
 
-          {/* Team Roster */}
+          {/* Team Profile */}
           <div className="cyber-card rounded-2xl p-6 space-y-4">
             <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
               <Users className="w-5 h-5 text-cyan-400" />
-              Team Roster
+              Team Profile
             </h2>
             <div className="grid sm:grid-cols-2 gap-3 text-sm">
               <div className="p-3.5 rounded-xl bg-[#050a18] border border-cyan-500/25">
-                <span className="font-mono text-[10px] uppercase text-cyan-400">Team Leader</span>
-                <p className="font-semibold text-white mt-0.5">{team.leader_name}</p>
-                <p className="text-xs text-slate-400">{team.leader_email}</p>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">{team.leader_phone}</p>
+                <span className="font-mono text-[10px] uppercase text-cyan-400">Team</span>
+                <p className="font-semibold text-white mt-0.5">{team.team_name}</p>
+                <p className="text-xs text-slate-400">{team.college_name}</p>
               </div>
+              {(team.leader_name || team.leader_email || team.leader_phone) && (
+                <div className="p-3.5 rounded-xl bg-[#050a18] border border-slate-800">
+                  <span className="font-mono text-[10px] uppercase text-cyan-400">Team Leader</span>
+                  {team.leader_name && <p className="font-semibold text-white mt-0.5">{team.leader_name}</p>}
+                  {team.leader_email && <p className="text-xs text-slate-400">{team.leader_email}</p>}
+                  {team.leader_phone && <p className="text-xs text-slate-500 font-mono mt-0.5">{team.leader_phone}</p>}
+                </div>
+              )}
               {team.members.map((m, idx) => (
                 <div key={idx} className="p-3.5 rounded-xl bg-[#050a18] border border-slate-800">
                   <span className="font-mono text-[10px] uppercase text-slate-400">

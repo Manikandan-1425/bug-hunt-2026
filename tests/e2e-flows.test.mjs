@@ -305,7 +305,15 @@ function createMockEdgeHarness() {
                         error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_teams_team_name_lower"' },
                       };
                     }
-                    if (db.teams.some((t) => t.leader_email.toLowerCase() === row.leader_email.toLowerCase())) {
+                    if (
+                      row.leader_email &&
+                      row.leader_email.trim().length > 0 &&
+                      db.teams.some(
+                        (t) =>
+                          t.leader_email &&
+                          t.leader_email.toLowerCase() === row.leader_email.toLowerCase()
+                      )
+                    ) {
                       return {
                         data: null,
                         error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_teams_leader_email_lower"' },
@@ -1095,8 +1103,8 @@ test('Per-team random question allocation, MCQ option shuffle, re-login persiste
   assert.doesNotMatch(mig010, /DELETE FROM public\.(teams|rounds|questions|round_submissions|team_answers)/i);
 });
 
-test('8. Debug Sprint rename, rules & scoring copy updates, and 2-member name-only registration', async () => {
-  const { registerHandler } = createMockEdgeHarness();
+test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registration (team/college/password only)', async () => {
+  const { registerHandler, loginHandler } = createMockEdgeHarness();
   const makeReq = (body) =>
     new Request('https://example.supabase.co/functions/v1/team-register', {
       method: 'POST',
@@ -1107,42 +1115,50 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and 2-member name-on
       body: JSON.stringify(body),
     });
 
-  // Member 2 with only name (empty email, no phone) succeeds
-  const okRes = await registerHandler(
+  // Multiple teams register with ONLY team_name, college_name, and password (no name/email/phone)
+  const res1 = await registerHandler(
     makeReq({
-      team_name: 'Sprint Duo',
+      team_name: 'Minimal Team Alpha',
       college_name: 'Cyber Inst',
-      leader_name: 'Arun Kumar',
-      leader_email: 'arun_duo@cyber.edu',
-      leader_phone: '+91 9876543299',
-      members: [{ name: 'Deepak Raj', email: '' }],
       password: 'Password123!',
     }),
     { remoteAddr: { transport: 'tcp', hostname: '203.0.113.44', port: 1234 } }
   );
-  assert.equal(okRes.status, 201);
-  const okJson = await okRes.json();
-  assert.equal(okJson.team.members.length, 1);
-  assert.equal(okJson.team.members[0].name, 'Deepak Raj');
-  assert.equal(okJson.team.members[0].email, '');
+  assert.equal(res1.status, 201);
+  const json1 = await res1.json();
+  assert.match(json1.team.team_id, /^BH26-/);
+  assert.equal(json1.team.leader_name, '');
+  assert.equal(json1.team.leader_email, '');
+  assert.equal(json1.team.leader_phone, '');
 
-  // More than 1 additional member (>2 total members) rejected
-  const tooManyRes = await registerHandler(
+  const res2 = await registerHandler(
     makeReq({
-      team_name: 'Trio Squad',
+      team_name: 'Minimal Team Beta',
       college_name: 'Cyber Inst',
-      leader_name: 'Sam',
-      leader_email: 'sam_trio@cyber.edu',
-      leader_phone: '+91 9876543288',
-      members: [
-        { name: 'Member Two', email: '' },
-        { name: 'Member Three', email: '' },
-      ],
       password: 'Password123!',
     }),
     { remoteAddr: { transport: 'tcp', hostname: '203.0.113.44', port: 1234 } }
   );
-  assert.equal(tooManyRes.status, 400);
+  assert.equal(res2.status, 201);
+  const json2 = await res2.json();
+  assert.notEqual(json2.team.team_id, json1.team.team_id);
+
+  // Team registered without name/email/phone can log in immediately
+  const loginRes = await loginHandler(
+    new Request('https://example.supabase.co/functions/v1/team-login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '203.0.113.45',
+      },
+      body: JSON.stringify({
+        team_id: json2.team.team_id,
+        password: 'Password123!',
+      }),
+    }),
+    { remoteAddr: { transport: 'tcp', hostname: '203.0.113.45', port: 1234 } }
+  );
+  assert.equal(loginRes.status, 200);
 
   const homeSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'HomePage.tsx'), 'utf8');
   const regSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'RegisterPage.tsx'), 'utf8');
@@ -1150,6 +1166,10 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and 2-member name-on
   const localSrc = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'localStore.ts'), 'utf8');
   const mig011 = fs.readFileSync(
     path.join(ROOT, 'supabase', 'migrations', '011_round2_debug_sprint.sql'),
+    'utf8'
+  );
+  const mig012 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '012_optional_leader_contact.sql'),
     'utf8'
   );
 
@@ -1162,11 +1182,18 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and 2-member name-on
   assert.doesNotMatch(homeSrc, /<p[^>]*>\s*Scoring\s*<\/p>/i);
   assert.doesNotMatch(homeSrc, /No Elimination/i);
 
-  assert.match(regSrc, /Member 2 Full Name/);
+  assert.match(regSrc, /Team Name/);
+  assert.match(regSrc, /College \/ Institution/);
+  assert.match(regSrc, /Create Password/);
+  assert.match(regSrc, /Confirm Password/);
+  assert.doesNotMatch(regSrc, /Leader Full Name/);
+  assert.doesNotMatch(regSrc, /Leader Email/);
+  assert.doesNotMatch(regSrc, /Leader Phone/);
+  assert.doesNotMatch(regSrc, /Member 2/);
   assert.doesNotMatch(regSrc, /Add Member/);
-  assert.doesNotMatch(regSrc, /Member.*Email/);
 
   assert.match(lbSrc, /5 teams are eliminated after Round 2/i);
   assert.match(localSrc, /ROUND 2 – DEBUG SPRINT/);
   assert.match(mig011, /ROUND 2 – DEBUG SPRINT/);
+  assert.match(mig012, /idx_teams_leader_email_lower/);
 });

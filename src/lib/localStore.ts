@@ -1233,11 +1233,11 @@ export const localStore = {
   async registerTeam(payload: RegistrationPayload): Promise<Team> {
     const state = loadState();
     const trimmedName = payload.teamName.trim();
-    const trimmedEmail = payload.leaderEmail.trim().toLowerCase();
+    const trimmedEmail = (payload.leaderEmail ?? '').trim().toLowerCase();
     if (state.teams.some((t) => t.team_name.toLowerCase() === trimmedName.toLowerCase())) {
       throw new Error(`Team name "${trimmedName}" is already registered.`);
     }
-    if (state.teams.some((t) => t.leader_email.toLowerCase() === trimmedEmail)) {
+    if (trimmedEmail && state.teams.some((t) => t.leader_email.toLowerCase() === trimmedEmail)) {
       throw new Error('A team with this team leader email is already registered.');
     }
     const id = crypto.randomUUID();
@@ -1248,10 +1248,10 @@ export const localStore = {
       team_id,
       team_name: trimmedName,
       college_name: payload.collegeName.trim(),
-      leader_name: payload.leaderName.trim(),
-      leader_email: payload.leaderEmail.trim(),
-      leader_phone: payload.leaderPhone.trim(),
-      members: payload.members
+      leader_name: (payload.leaderName ?? '').trim(),
+      leader_email: (payload.leaderEmail ?? '').trim(),
+      leader_phone: (payload.leaderPhone ?? '').trim(),
+      members: (payload.members ?? [])
         .filter((m) => m.name.trim().length > 0)
         .slice(0, 1)
         .map((m) => ({

@@ -8,7 +8,6 @@ import {
   KeyRound,
   ShieldCheck,
   UserPlus,
-  Users,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { competitionService } from '../services/competitionService';
@@ -18,10 +17,6 @@ export function RegisterPage() {
   const { setTeam } = useAuth();
   const [teamName, setTeamName] = useState('');
   const [collegeName, setCollegeName] = useState('');
-  const [leaderName, setLeaderName] = useState('');
-  const [leaderEmail, setLeaderEmail] = useState('');
-  const [leaderPhone, setLeaderPhone] = useState('');
-  const [member2Name, setMember2Name] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -52,14 +47,6 @@ export function RegisterPage() {
       setError('Please enter your college or institution name.');
       return;
     }
-    if (!leaderName.trim() || !leaderEmail.trim() || !leaderPhone.trim()) {
-      setError('All team leader details (name, email, phone) are required.');
-      return;
-    }
-    if (member2Name.trim().length < 2) {
-      setError('Member 2 full name must be at least 2 characters.');
-      return;
-    }
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
       return;
@@ -74,10 +61,10 @@ export function RegisterPage() {
       const team = await competitionService.registerTeam({
         teamName,
         collegeName,
-        leaderName,
-        leaderEmail,
-        leaderPhone,
-        members: [{ name: member2Name.trim(), email: '' }],
+        leaderName: '',
+        leaderEmail: '',
+        leaderPhone: '',
+        members: [],
         password,
       });
       setTeam(team);
@@ -215,90 +202,16 @@ export function RegisterPage() {
           </div>
         </section>
 
-        {/* Team Leader */}
-        <section className="space-y-4">
-          <h2 className="font-display text-lg font-semibold text-white border-b border-slate-800 pb-2">
-            2. Team Leader Details
-          </h2>
-          <div className="grid sm:grid-cols-3 gap-4">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
-                Leader Full Name *
-              </span>
-              <input
-                type="text"
-                required
-                value={leaderName}
-                onChange={(e) => setLeaderName(e.target.value)}
-                placeholder="Alex Mercer"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
-                Leader Email *
-              </span>
-              <input
-                type="email"
-                required
-                value={leaderEmail}
-                onChange={(e) => setLeaderEmail(e.target.value)}
-                placeholder="alex@college.edu"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
-                Leader Phone *
-              </span>
-              <input
-                type="tel"
-                required
-                value={leaderPhone}
-                onChange={(e) => setLeaderPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-              />
-            </label>
-          </div>
-        </section>
-
-        {/* Team Member 2 */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-cyan-400" />
-              3. Member 2 Details
-            </h2>
-            <span className="text-xs font-mono text-slate-400">2 Members per Team</span>
-          </div>
-
-          <label className="block space-y-1.5">
-            <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
-              Member 2 Full Name *
-            </span>
-            <input
-              type="text"
-              required
-              minLength={2}
-              value={member2Name}
-              onChange={(e) => setMember2Name(e.target.value)}
-              placeholder="e.g. Priya Nair"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-            />
-          </label>
-        </section>
-
         {/* Password */}
         <section className="space-y-4">
           <h2 className="font-display text-lg font-semibold text-white border-b border-slate-800 pb-2 flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-cyan-400" />
-            4. Team Access Password
+            2. Create Team Password
           </h2>
           <div className="grid sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
               <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
-                Password (min 8 chars) *
+                Create Password (min 8 chars) *
               </span>
               <input
                 type="password"

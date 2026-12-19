@@ -102,7 +102,7 @@ export const competitionService = {
 
     await supabase.auth.signOut();
 
-    const cleanMembers = payload.members
+    const cleanMembers = (payload.members ?? [])
       .filter((m) => m.name.trim().length > 0)
       .slice(0, 1)
       .map((m) => ({
@@ -115,9 +115,9 @@ export const competitionService = {
       body: {
         team_name: payload.teamName.trim(),
         college_name: payload.collegeName.trim(),
-        leader_name: payload.leaderName.trim(),
-        leader_email: payload.leaderEmail.trim(),
-        leader_phone: payload.leaderPhone.trim(),
+        leader_name: (payload.leaderName ?? '').trim(),
+        leader_email: (payload.leaderEmail ?? '').trim(),
+        leader_phone: (payload.leaderPhone ?? '').trim(),
         members: cleanMembers,
         password: payload.password,
       },

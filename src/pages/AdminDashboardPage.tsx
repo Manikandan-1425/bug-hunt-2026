@@ -754,13 +754,19 @@ export function AdminDashboardPage() {
                           <div className="text-xs text-slate-400">{t.college_name}</div>
                         </td>
                         <td className="py-3 px-4 text-xs">
-                          <div className="text-slate-200">{t.leader_name}</div>
-                          <div className="text-slate-400">{t.leader_email}</div>
-                          <div className="text-slate-500 font-mono">{t.leader_phone}</div>
+                          {t.leader_name || t.leader_email || t.leader_phone ? (
+                            <>
+                              {t.leader_name && <div className="text-slate-200">{t.leader_name}</div>}
+                              {t.leader_email && <div className="text-slate-400">{t.leader_email}</div>}
+                              {t.leader_phone && <div className="text-slate-500 font-mono">{t.leader_phone}</div>}
+                            </>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-300">
                           {t.members.length === 0
-                            ? 'Solo'
+                            ? '—'
                             : t.members.map((m) => m.name).join(', ')}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-cyan-300">

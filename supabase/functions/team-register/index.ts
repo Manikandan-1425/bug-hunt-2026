@@ -194,25 +194,26 @@ function validatePayload(body: Record<string, unknown>): {
   if (collegeName.length < 2 || collegeName.length > 150 || hasControlChars(collegeName)) {
     return { ok: false, error: 'College name must be between 2 and 150 valid characters.' };
   }
-  if (leaderName.length < 2 || leaderName.length > 100 || hasControlChars(leaderName)) {
+  if (leaderName && (leaderName.length < 2 || leaderName.length > 100 || hasControlChars(leaderName))) {
     return { ok: false, error: 'Team leader name must be between 2 and 100 valid characters.' };
   }
   if (
-    leaderEmail.length > 160 ||
-    !EMAIL_REGEX.test(leaderEmail) ||
-    hasControlChars(leaderEmail)
+    leaderEmail &&
+    (leaderEmail.length > 160 || !EMAIL_REGEX.test(leaderEmail) || hasControlChars(leaderEmail))
   ) {
     return { ok: false, error: 'Please provide a valid team leader email address.' };
   }
 
-  const digitsCount = leaderPhone.replace(/\D/g, '').length;
-  if (
-    leaderPhone.length < 6 ||
-    leaderPhone.length > 25 ||
-    digitsCount < 7 ||
-    !PHONE_CHARS_REGEX.test(leaderPhone)
-  ) {
-    return { ok: false, error: 'Please provide a valid team leader phone number.' };
+  if (leaderPhone) {
+    const digitsCount = leaderPhone.replace(/\D/g, '').length;
+    if (
+      leaderPhone.length < 6 ||
+      leaderPhone.length > 25 ||
+      digitsCount < 7 ||
+      !PHONE_CHARS_REGEX.test(leaderPhone)
+    ) {
+      return { ok: false, error: 'Please provide a valid team leader phone number.' };
+    }
   }
 
   if (password.trim().length < 8 || password.length < 8 || password.length > 256) {
@@ -437,29 +438,31 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
       );
     }
 
-    const { data: dupEmailRows, error: dupEmailErr } = await serviceClient
-      .from('teams')
-      .select('id')
-      .ilike('leader_email', escapeLikePattern(input.leaderEmail))
-      .limit(1);
+    if (input.leaderEmail) {
+      const { data: dupEmailRows, error: dupEmailErr } = await serviceClient
+        .from('teams')
+        .select('id')
+        .ilike('leader_email', escapeLikePattern(input.leaderEmail))
+        .limit(1);
 
-    if (dupEmailErr) {
-      console.error('Duplicate leader_email check failed:', dupEmailErr);
-      const detail = [dupEmailErr.code, dupEmailErr.message].filter(Boolean).join(': ');
-      return jsonResponse(
-        {
-          error: detail
-            ? `Unable to verify leader email availability (${detail}).`
-            : 'Unable to verify leader email availability.',
-        },
-        503
-      );
-    }
-    if ((dupEmailRows?.length ?? 0) > 0) {
-      return jsonResponse(
-        { error: 'A team with this team leader email is already registered.' },
-        409
-      );
+      if (dupEmailErr) {
+        console.error('Duplicate leader_email check failed:', dupEmailErr);
+        const detail = [dupEmailErr.code, dupEmailErr.message].filter(Boolean).join(': ');
+        return jsonResponse(
+          {
+            error: detail
+              ? `Unable to verify leader email availability (${detail}).`
+              : 'Unable to verify leader email availability.',
+          },
+          503
+        );
+      }
+      if ((dupEmailRows?.length ?? 0) > 0) {
+        return jsonResponse(
+          { error: 'A team with this team leader email is already registered.' },
+          409
+        );
+      }
     }
 
     // Generate synthetic internal auth email & create Supabase Auth user (hashed password only)
