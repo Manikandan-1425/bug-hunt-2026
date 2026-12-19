@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export type RealtimeConnectionState = 'connected' | 'reconnecting' | 'offline' | 'local';
@@ -15,6 +15,7 @@ interface UseRealtimeSyncOptions {
   watches: RealtimeTableWatch[];
   enabled?: boolean;
   fallbackIntervalMs?: number;
+  realtimeClient?: SupabaseClient | null;
   onSync: (reason: string) => void | Promise<void>;
 }
 
@@ -31,11 +32,13 @@ export function useRealtimeSync({
   watches,
   enabled = true,
   fallbackIntervalMs = 10000,
+  realtimeClient,
   onSync,
 }: UseRealtimeSyncOptions): { connectionState: RealtimeConnectionState } {
+  const activeClient = realtimeClient === undefined ? supabase : realtimeClient;
   const [connectionState, setConnectionState] = useState<RealtimeConnectionState>(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline';
-    return isSupabaseConfigured && supabase ? 'reconnecting' : 'local';
+    return isSupabaseConfigured && activeClient ? 'reconnecting' : 'local';
   });
 
   const onSyncRef = useRef(onSync);
@@ -68,10 +71,10 @@ export function useRealtimeSync({
     };
 
     const cleanupChannel = () => {
-      if (activeChannel && supabase) {
+      if (activeChannel && activeClient) {
         const ch = activeChannel;
         activeChannel = null;
-        void supabase.removeChannel(ch);
+        void activeClient.removeChannel(ch);
       }
     };
 
@@ -83,7 +86,7 @@ export function useRealtimeSync({
     };
 
     const subscribeChannel = () => {
-      if (cancelled || !isSupabaseConfigured || !supabase) return;
+      if (cancelled || !isSupabaseConfigured || !activeClient) return;
 
       cleanupChannel();
       clearRetryTimer();
@@ -96,14 +99,14 @@ export function useRealtimeSync({
       setConnectionState('reconnecting');
 
       // Remove any stale channel with identical topic before creating a fresh one
-      const existing = supabase
+      const existing = activeClient
         .getChannels()
         .find((c) => c.topic === `realtime:${channelKey}`);
       if (existing) {
-        void supabase.removeChannel(existing);
+        void activeClient.removeChannel(existing);
       }
 
-      let channel = supabase.channel(channelKey);
+      let channel = activeClient.channel(channelKey);
       for (const watch of watchesRef.current) {
         channel = channel.on(
           'postgres_changes',
@@ -149,7 +152,7 @@ export function useRealtimeSync({
 
     // Initial state fetch + subscription setup
     triggerSync('mount');
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && activeClient) {
       subscribeChannel();
     } else {
       setConnectionState('local');
@@ -161,7 +164,7 @@ export function useRealtimeSync({
     }, fallbackIntervalMs);
 
     const handleOnline = () => {
-      if (isSupabaseConfigured && supabase) {
+      if (isSupabaseConfigured && activeClient) {
         retryAttempt = 0;
         subscribeChannel();
       } else {
@@ -174,8 +177,22 @@ export function useRealtimeSync({
       setConnectionState('offline');
     };
 
+    const handleFocus = () => {
+      triggerSync('focus');
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        triggerSync('visibility');
+      }
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('focus', handleFocus);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     // Local preview cross-tab / same-tab sync listeners
     let bc: BroadcastChannel | null = null;
@@ -203,12 +220,16 @@ export function useRealtimeSync({
       window.clearInterval(pollTimer);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('focus', handleFocus);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       window.removeEventListener('bughunt2026_sync', handleLocalEvent);
       window.removeEventListener('storage', handleStorageEvent);
       bc?.close();
       cleanupChannel();
     };
-  }, [channelKey, watchesSignature, enabled, fallbackIntervalMs]);
+  }, [channelKey, watchesSignature, enabled, fallbackIntervalMs, activeClient]);
 
   return { connectionState };
 }

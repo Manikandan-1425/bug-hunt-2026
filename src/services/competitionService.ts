@@ -1,5 +1,5 @@
 
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { adminSupabase, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { localStore } from '../lib/localStore';
 import type {
   AdminAttemptReview,
@@ -27,13 +27,13 @@ const TEAM_SAFE_COLUMNS =
 const TEAM_LEGACY_COLUMNS =
   'id, team_id, team_name, college_name, leader_name, leader_email, leader_phone, members, round1_score, round2_score, manual_adjustment, adjustment_note, total_score, created_at, updated_at';
 
-function requireSupabase() {
-  if (!supabase) {
+function requireAdminSupabase() {
+  if (!adminSupabase) {
     throw new Error(
       'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env file.'
     );
   }
-  return supabase;
+  return adminSupabase;
 }
 
 export const competitionService = {
@@ -397,8 +397,15 @@ export const competitionService = {
 
   // ---------------- ADMIN AUTH & OPERATIONS ----------------
 
+  async signOutAdmin(): Promise<void> {
+    if (!isSupabaseConfigured || !adminSupabase) {
+      return;
+    }
+    await adminSupabase.auth.signOut();
+  },
+
   async loginAdmin(email: string, password: string): Promise<AdminUser> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client.auth.signInWithPassword({
       email: email.trim(),
@@ -433,14 +440,14 @@ export const competitionService = {
   },
 
   async getCurrentAdmin(): Promise<AdminUser | null> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return null;
     }
 
     const {
       data: { user },
       error: authError,
-    } = await supabase.auth.getUser();
+    } = await adminSupabase.auth.getUser();
 
     if (authError) {
       throw new Error(
@@ -450,7 +457,7 @@ export const competitionService = {
 
     if (!user) return null;
 
-    const { data, error } = await supabase
+    const { data, error } = await adminSupabase
       .from('admin_users')
       .select('user_id, email, full_name')
       .eq('user_id', user.id)
@@ -468,13 +475,13 @@ export const competitionService = {
   },
 
   async adminGetTeams(): Promise<Team[]> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const primary = await client
       .from('teams')
       .select(TEAM_SAFE_COLUMNS)
       .order('total_score', { ascending: false })
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: false });
 
     let teamsList = (primary.data ?? []) as Team[];
     let error = primary.error;
@@ -484,7 +491,7 @@ export const competitionService = {
         .from('teams')
         .select(TEAM_LEGACY_COLUMNS)
         .order('total_score', { ascending: false })
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: false });
       teamsList = (legacy.data ?? []) as Team[];
       error = legacy.error;
     }
@@ -495,10 +502,10 @@ export const competitionService = {
   },
 
   async adminGetSubmissions(): Promise<RoundSubmission[]> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminGetSubmissions();
     }
-    const { data, error } = await supabase
+    const { data, error } = await adminSupabase
       .from('round_submissions')
       .select('*')
       .order('round_id', { ascending: true });
@@ -510,10 +517,10 @@ export const competitionService = {
     teamUuid: string,
     roundId: 1 | 2
   ): Promise<AdminAttemptReview> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminGetTeamAttemptReview(teamUuid, roundId);
     }
-    const { data, error } = await supabase.rpc('admin_get_team_attempt_review', {
+    const { data, error } = await adminSupabase.rpc('admin_get_team_attempt_review', {
       p_team_uuid: teamUuid,
       p_round_id: roundId,
     });
@@ -522,7 +529,7 @@ export const competitionService = {
   },
 
   async adminGetViolations(): Promise<TabViolation[]> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
     const { data, error } = await client
       .from('tab_violations')
       .select('*')
@@ -540,11 +547,11 @@ export const competitionService = {
     disabled: boolean,
     reason = ''
   ): Promise<Team> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminSetTeamDisabled(teamUuid, disabled, reason);
     }
 
-    const { data, error } = await supabase.rpc('admin_set_team_disabled', {
+    const { data, error } = await adminSupabase.rpc('admin_set_team_disabled', {
       p_team_uuid: teamUuid,
       p_disabled: disabled,
       p_reason: reason,
@@ -562,7 +569,7 @@ export const competitionService = {
     unlock = true,
     note = ''
   ): Promise<AdminOverrideViolationResult> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminOverrideViolation(
         teamUuid,
         roundId,
@@ -573,7 +580,7 @@ export const competitionService = {
       );
     }
 
-    const { data, error } = await supabase.rpc('admin_override_violation', {
+    const { data, error } = await adminSupabase.rpc('admin_override_violation', {
       p_team_uuid: teamUuid,
       p_round_id: roundId,
       p_violation_count: violationCount,
@@ -587,10 +594,10 @@ export const competitionService = {
   },
 
   async adminStartRound(roundId: 1 | 2, durationMinutes?: number): Promise<Round> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminStartRound(roundId, durationMinutes);
     }
-    const { data, error } = await supabase.rpc('admin_start_round', {
+    const { data, error } = await adminSupabase.rpc('admin_start_round', {
       p_round_id: roundId,
       p_duration_minutes: durationMinutes ?? null,
     });
@@ -599,10 +606,10 @@ export const competitionService = {
   },
 
   async adminPauseRound(roundId: 1 | 2): Promise<Round> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminPauseRound(roundId);
     }
-    const { data, error } = await supabase.rpc('admin_pause_round', {
+    const { data, error } = await adminSupabase.rpc('admin_pause_round', {
       p_round_id: roundId,
     });
     if (error) throw new Error(error.message);
@@ -610,10 +617,10 @@ export const competitionService = {
   },
 
   async adminResumeRound(roundId: 1 | 2): Promise<Round> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminResumeRound(roundId);
     }
-    const { data, error } = await supabase.rpc('admin_resume_round', {
+    const { data, error } = await adminSupabase.rpc('admin_resume_round', {
       p_round_id: roundId,
     });
     if (error) throw new Error(error.message);
@@ -621,10 +628,10 @@ export const competitionService = {
   },
 
   async adminCloseRound(roundId: 1 | 2): Promise<Round> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminCloseRound(roundId);
     }
-    const { data, error } = await supabase.rpc('admin_close_round', {
+    const { data, error } = await adminSupabase.rpc('admin_close_round', {
       p_round_id: roundId,
     });
     if (error) throw new Error(error.message);
@@ -632,10 +639,10 @@ export const competitionService = {
   },
 
   async adminEndRound(roundId: 1 | 2): Promise<AdminEndRoundResult> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminEndRound(roundId);
     }
-    const { data, error } = await supabase.rpc('admin_end_round', {
+    const { data, error } = await adminSupabase.rpc('admin_end_round', {
       p_round_id: roundId,
     });
     if (error) throw new Error(error.message);
@@ -643,7 +650,7 @@ export const competitionService = {
   },
 
   async adminDeleteTeam(teamUuid: string): Promise<void> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { error } = await client.rpc('admin_delete_team', {
       p_team_uuid: teamUuid,
@@ -659,7 +666,7 @@ export const competitionService = {
     manualAdjustment: number,
     adjustmentNote: string
   ): Promise<Team> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client.rpc('admin_update_team_scores', {
       p_team_uuid: teamUuid,
@@ -677,7 +684,7 @@ export const competitionService = {
   async adminRecalculateScores(
     roundId: number | null = null
   ): Promise<number> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client.rpc('admin_recalculate_scores', {
       p_round_id: roundId,
@@ -703,7 +710,7 @@ export const competitionService = {
       close_reason: 'manual' | 'expired' | null;
     }>
   ): Promise<Round> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client
       .from('rounds')
@@ -718,7 +725,7 @@ export const competitionService = {
   },
 
   async adminGetQuestions(): Promise<QuestionAdmin[]> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client
       .from('questions')
@@ -736,7 +743,7 @@ export const competitionService = {
       id?: string;
     }
   ): Promise<QuestionAdmin> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     if (question.id) {
       const { id, ...rest } = question;
@@ -768,7 +775,7 @@ export const competitionService = {
   },
 
   async adminDeleteQuestion(questionId: string): Promise<void> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { error } = await client
       .from('questions')
@@ -784,7 +791,7 @@ export const competitionService = {
     priority: AnnouncementPriority,
     pinned: boolean
   ): Promise<Announcement> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { data, error } = await client
       .from('announcements')
@@ -803,7 +810,7 @@ export const competitionService = {
   },
 
   async adminDeleteAnnouncement(id: string): Promise<void> {
-    const client = requireSupabase();
+    const client = requireAdminSupabase();
 
     const { error } = await client
       .from('announcements')

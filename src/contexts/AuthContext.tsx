@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { adminSupabase, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { competitionService } from '../services/competitionService';
 import type { AdminUser, Team } from '../types/competition';
 
@@ -12,7 +12,7 @@ interface AuthContextValue {
   setTeam: React.Dispatch<React.SetStateAction<Team | null>>;
   setAdmin: React.Dispatch<React.SetStateAction<AdminUser | null>>;
   refreshSession: () => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (scope?: 'team' | 'admin' | 'all') => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -58,7 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       intentionalSignOutRef.current = false;
       setAdmin(currentAdmin);
-      setTeam(currentAdmin ? null : currentTeam);
+      setTeam(currentTeam);
     } catch {
       setAdmin(null);
       setTeam(null);
@@ -70,28 +70,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshSession();
 
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured) return;
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT' || !session) {
-        setAdmin(null);
-        setTeam(null);
-        setLoading(false);
-        return;
+    const subscriptions: { unsubscribe: () => void }[] = [];
+
+    if (supabase) {
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT' || !session) {
+          setTeam(null);
+          setLoading(false);
+          return;
+        }
+        void refreshSession();
+      });
+      subscriptions.push(subscription);
+    }
+
+    if (adminSupabase) {
+      const {
+        data: { subscription },
+      } = adminSupabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT' || !session) {
+          setAdmin(null);
+          setLoading(false);
+          return;
+        }
+        void refreshSession();
+      });
+      subscriptions.push(subscription);
+    }
+
+    return () => {
+      for (const sub of subscriptions) {
+        sub.unsubscribe();
       }
-      void refreshSession();
-    });
-
-    return () => subscription.unsubscribe();
+    };
   }, [refreshSession]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (scope: 'team' | 'admin' | 'all' = 'all') => {
     intentionalSignOutRef.current = true;
-    await competitionService.signOut();
-    setTeam(null);
-    setAdmin(null);
+    if (scope === 'team' || scope === 'all') {
+      await competitionService.signOut();
+      setTeam(null);
+    }
+    if (scope === 'admin' || scope === 'all') {
+      await competitionService.signOutAdmin();
+      setAdmin(null);
+    }
   }, []);
 
   const clearRevokedMessage = useCallback(() => {

@@ -1196,4 +1196,19 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registra
   assert.match(localSrc, /ROUND 2 – DEBUG SPRINT/);
   assert.match(mig011, /ROUND 2 – DEBUG SPRINT/);
   assert.match(mig012, /idx_teams_leader_email_lower/);
+
+  const { formatParticipantRoundBadge } = loadTsModule(path.join(ROOT, 'src', 'lib', 'roundStatus.ts'));
+  assert.equal(formatParticipantRoundBadge('Round Open'), 'Active');
+  assert.equal(formatParticipantRoundBadge('Round Running'), 'Active');
+  assert.equal(formatParticipantRoundBadge('Round Paused'), 'Paused');
+  assert.equal(formatParticipantRoundBadge('Waiting for Admin'), 'Not Started Yet');
+  assert.equal(formatParticipantRoundBadge('Round Closed'), 'Completed');
+  assert.equal(formatParticipantRoundBadge('Attempt Submitted'), 'Completed');
+  assert.equal(formatParticipantRoundBadge('Attempt Locked'), 'Attempt Locked');
+
+  const adminPageSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminDashboardPage.tsx'), 'utf8');
+  const realtimeHookSrc = fs.readFileSync(path.join(ROOT, 'src', 'hooks', 'useRealtimeSync.ts'), 'utf8');
+  assert.match(adminPageSrc, /realtimeClient:\s*adminSupabase/);
+  assert.match(adminPageSrc, /Promise\.allSettled/);
+  assert.match(realtimeHookSrc, /visibilitychange/);
 });

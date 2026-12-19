@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Bug, LogOut, Menu, Shield, Trophy, UserCheck, UserPlus, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -7,10 +7,15 @@ import { isSupabaseConfigured } from '../lib/supabase';
 export function Layout({ children }: { children: React.ReactNode }) {
   const { team, admin, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const onAdminRoute = location.pathname.startsWith('/admin');
+  const showAdminNav = Boolean(admin && (onAdminRoute || !team));
+  const showTeamNav = Boolean(team && !showAdminNav);
+
   const handleLogout = async () => {
-    await signOut();
+    await signOut(showAdminNav ? 'admin' : 'team');
     setMobileOpen(false);
     navigate('/');
   };
@@ -61,7 +66,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </span>
             </NavLink>
 
-            {team ? (
+            {showTeamNav ? (
               <>
                 <NavLink to="/dashboard" className={navLinkClass}>
                   <span className="inline-flex items-center gap-1.5">
@@ -77,7 +82,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   Sign Out
                 </button>
               </>
-            ) : admin ? (
+            ) : showAdminNav ? (
               <>
                 <NavLink to="/admin" className={navLinkClass}>
                   <span className="inline-flex items-center gap-1.5">
@@ -129,7 +134,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <NavLink to="/leaderboard" onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
               Public Leaderboard
             </NavLink>
-            {team ? (
+            {showTeamNav ? (
               <>
                 <NavLink to="/dashboard" onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
                   Team Dashboard
@@ -141,7 +146,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   Sign Out
                 </button>
               </>
-            ) : admin ? (
+            ) : showAdminNav ? (
               <>
                 <NavLink to="/admin" onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
                   Admin Console

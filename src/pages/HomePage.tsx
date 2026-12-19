@@ -291,7 +291,15 @@ export function HomePage() {
                             : 'bg-slate-800/80 text-slate-300 border-slate-700'
                       }`}
                     >
-                      {item.status}
+                      {item.status === 'active'
+                        ? 'Active'
+                        : item.status === 'paused'
+                          ? 'Paused'
+                          : item.status === 'completed'
+                            ? 'Completed'
+                            : item.status === 'upcoming'
+                              ? 'Not Started Yet'
+                              : item.status}
                     </span>
                   </div>
                   <p className="text-xs font-mono text-sky-300/90">{item.window}</p>

@@ -19,7 +19,11 @@ import {
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
-import { getParticipantRoundStatus, isRoundServerOpen } from '../lib/roundStatus';
+import {
+  formatParticipantRoundBadge,
+  getParticipantRoundStatus,
+  isRoundServerOpen,
+} from '../lib/roundStatus';
 import { competitionService } from '../services/competitionService';
 import type {
   Announcement,
@@ -150,10 +154,12 @@ export function TeamDashboardPage() {
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
               {team.team_name}
             </h1>
-            <p className="text-xs text-slate-400">
-              Team Leader: <span className="text-slate-200">{team.leader_name}</span> (
-              {team.leader_email})
-            </p>
+            {(team.leader_name || team.leader_email) && (
+              <p className="text-xs text-slate-400">
+                Team Leader: <span className="text-slate-200">{team.leader_name}</span>
+                {team.leader_email ? ` (${team.leader_email})` : ''}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
@@ -278,7 +284,7 @@ export function TeamDashboardPage() {
               Competition Rounds
             </h2>
             <span className="text-xs font-mono text-slate-400">
-              R1: {team.round1_score}/40 • R2: {team.round2_score}/100 • All teams qualify for Round 2
+              R1: {team.round1_score}/40 • R2: {team.round2_score}/100
               {team.manual_adjustment !== 0 && ` • Adj: ${team.manual_adjustment > 0 ? '+' : ''}${team.manual_adjustment}`}
               {(team.violation_penalty ?? 0) > 0 && ` • Penalty: -${team.violation_penalty}`}
             </span>
@@ -293,6 +299,7 @@ export function TeamDashboardPage() {
               {rounds.map((round) => {
                 const sub = submissions.find((s) => s.round_id === round.id);
                 const statusLabel = getParticipantRoundStatus(round, sub);
+                const displayBadge = formatParticipantRoundBadge(statusLabel);
                 const isSubmitted = statusLabel === 'Attempt Submitted';
                 const isLocked = statusLabel === 'Attempt Locked';
                 const isPaused = statusLabel === 'Round Paused';
@@ -301,13 +308,13 @@ export function TeamDashboardPage() {
                 const roundScore = round.id === 1 ? team.round1_score : team.round2_score;
 
                 const badgeClasses =
-                  statusLabel === 'Attempt Submitted'
+                  displayBadge === 'Completed'
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                    : statusLabel === 'Attempt Locked' || statusLabel === 'Round Closed'
+                    : displayBadge === 'Attempt Locked'
                       ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                      : statusLabel === 'Round Paused'
+                      : displayBadge === 'Paused'
                         ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                        : canEnter
+                        : displayBadge === 'Active'
                           ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
                           : 'bg-slate-800 text-slate-400 border-slate-700';
 
@@ -326,7 +333,7 @@ export function TeamDashboardPage() {
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border ${badgeClasses}`}
                         >
-                          {statusLabel}
+                          {displayBadge}
                         </span>
                       </div>
 
@@ -406,7 +413,7 @@ export function TeamDashboardPage() {
                         ) : (
                           <Lock className="w-3.5 h-3.5" />
                         )}
-                        {statusLabel}
+                        {displayBadge}
                       </button>
                     )}
                   </div>

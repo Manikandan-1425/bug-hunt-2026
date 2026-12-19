@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
+import { adminSupabase } from '../lib/supabase';
 import { normalizeOutputAnswer } from '../lib/answerNormalization';
 import { CountdownTimer } from '../components/CountdownTimer';
 import { competitionService } from '../services/competitionService';
@@ -129,28 +130,37 @@ export function AdminDashboardPage() {
   const syncLiveAdminData = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
     try {
-      const [t, r, q, lb, ann, subs, viols] = await Promise.all([
+      const results = await Promise.allSettled([
         competitionService.adminGetTeams(),
         competitionService.getRounds(),
         competitionService.adminGetQuestions(),
         competitionService.getPublicLeaderboard(),
         competitionService.getAnnouncements(),
-        competitionService.adminGetSubmissions().catch(() => [] as RoundSubmission[]),
-        competitionService.adminGetViolations().catch(() => [] as TabViolation[]),
+        competitionService.adminGetSubmissions(),
+        competitionService.adminGetViolations(),
       ]);
-      setTeams(t);
-      setRounds(r);
-      setQuestions(q);
-      setLeaderboard(lb);
-      setAnnouncements(ann);
-      setSubmissions(subs);
-      setViolations(viols);
-    } catch (err) {
+
+      if (results[0].status === 'fulfilled') setTeams(results[0].value);
+      if (results[1].status === 'fulfilled') setRounds(results[1].value);
+      if (results[2].status === 'fulfilled') setQuestions(results[2].value);
+      if (results[3].status === 'fulfilled') setLeaderboard(results[3].value);
+      if (results[4].status === 'fulfilled') setAnnouncements(results[4].value);
+      if (results[5].status === 'fulfilled') setSubmissions(results[5].value);
+      if (results[6].status === 'fulfilled') setViolations(results[6].value);
+
       if (showSpinner) {
-        setBanner({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Failed to load admin data.',
-        });
+        const coreRejected = results
+          .slice(0, 5)
+          .find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (coreRejected) {
+          setBanner({
+            type: 'error',
+            text:
+              coreRejected.reason instanceof Error
+                ? coreRejected.reason.message
+                : 'Failed to load admin data.',
+          });
+        }
       }
     } finally {
       if (showSpinner) setLoading(false);
@@ -161,6 +171,7 @@ export function AdminDashboardPage() {
 
   const { connectionState } = useRealtimeSync({
     channelKey: 'admin-rounds-sync',
+    realtimeClient: adminSupabase,
     watches: [
       { table: 'rounds' },
       { table: 'teams' },
@@ -170,7 +181,7 @@ export function AdminDashboardPage() {
       { table: 'announcements' },
       { table: 'leaderboard_signals' },
     ],
-    fallbackIntervalMs: 12000,
+    fallbackIntervalMs: 4000,
     onSync: (reason) => syncLiveAdminData(reason === 'mount'),
   });
 

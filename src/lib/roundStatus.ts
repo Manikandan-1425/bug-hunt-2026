@@ -9,6 +9,25 @@ export type ParticipantRoundStatusLabel =
   | 'Attempt Submitted'
   | 'Attempt Locked';
 
+export type ParticipantRoundDisplayBadge =
+  | 'Active'
+  | 'Paused'
+  | 'Not Started Yet'
+  | 'Completed'
+  | 'Attempt Locked';
+
+export function formatParticipantRoundBadge(
+  statusLabel: ParticipantRoundStatusLabel
+): ParticipantRoundDisplayBadge {
+  if (statusLabel === 'Attempt Locked') return 'Attempt Locked';
+  if (statusLabel === 'Round Closed' || statusLabel === 'Attempt Submitted') {
+    return 'Completed';
+  }
+  if (statusLabel === 'Round Paused') return 'Paused';
+  if (statusLabel === 'Round Open' || statusLabel === 'Round Running') return 'Active';
+  return 'Not Started Yet';
+}
+
 export function isRoundServerOpen(round: Round, nowMs = Date.now()): boolean {
   if (round.status !== 'active') return false;
   if (!round.ends_at) return true;
