@@ -6,7 +6,7 @@ export type AnnouncementPriority = 'info' | 'warning' | 'urgent';
 export interface TeamMember {
   name: string;
   email: string;
-  role: string;
+  role?: string;
 }
 
 export interface Team {

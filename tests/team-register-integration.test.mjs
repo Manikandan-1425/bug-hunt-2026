@@ -52,6 +52,10 @@ test('team-register enforces rate limiting, input validation, and no secret/emai
 });
 
 test('team-register output and team-login lookup are 100% compatible', () => {
+  const registerPage = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'RegisterPage.tsx'), 'utf8');
+  assert.doesNotMatch(registerPage, /placeholder="Role/i);
+  assert.doesNotMatch(registerPage, /updateMember\(idx,\s*'role'/);
+  assert.match(serviceSrc, /role:\s*'Member'/);
   assert.match(registerFn, /BH26-\$\{code\}/);
   assert.match(registerFn, /@teams\.bughunt2026\.local/);
   assert.match(loginFn, /\.eq\('team_id', normalizedTeamId\)/);

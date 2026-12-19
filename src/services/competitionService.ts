@@ -1,3 +1,4 @@
+
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { localStore } from '../lib/localStore';
 import type {
@@ -29,14 +30,17 @@ function requireSupabase() {
 
 export const competitionService = {
   // ---------------- PUBLIC READS ----------------
+
   async getRounds(): Promise<Round[]> {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getRounds();
     }
+
     const { data, error } = await supabase
       .from('rounds')
       .select('*')
       .order('id', { ascending: true });
+
     if (error) throw new Error(error.message);
     return (data ?? []) as Round[];
   },
@@ -45,11 +49,13 @@ export const competitionService = {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getAnnouncements();
     }
+
     const { data, error } = await supabase
       .from('announcements')
       .select('*')
       .order('pinned', { ascending: false })
       .order('created_at', { ascending: false });
+
     if (error) throw new Error(error.message);
     return (data ?? []) as Announcement[];
   },
@@ -58,21 +64,29 @@ export const competitionService = {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getLeaderboard();
     }
+
     const { data, error } = await supabase.rpc('get_public_leaderboard');
+
     if (error) throw new Error(error.message);
     return (data ?? []) as LeaderboardEntry[];
   },
 
   // ---------------- TEAM AUTH & PROFILE ----------------
+
   async registerTeam(payload: RegistrationPayload): Promise<Team> {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.registerTeam(payload);
     }
 
-    // Clear any stale session before registering a new team
     await supabase.auth.signOut();
 
-    const cleanMembers = payload.members.filter((m) => m.name.trim().length > 0);
+    const cleanMembers = payload.members
+      .filter((m) => m.name.trim().length > 0)
+      .map((m) => ({
+        name: m.name.trim(),
+        email: m.email.trim(),
+        role: 'Member',
+      }));
 
     const { data, error } = await supabase.functions.invoke('team-register', {
       body: {
@@ -87,16 +101,33 @@ export const competitionService = {
     });
 
     if (error) {
-      let message = 'Team registration failed.';
+      let message =
+        error.message && error.message !== 'Edge Function returned a non-2xx status code'
+          ? error.message
+          : 'Unable to complete team registration.';
       const errCtx = (error as { context?: Response }).context;
-      if (errCtx && typeof errCtx.json === 'function') {
+
+      if (errCtx && typeof errCtx.text === 'function') {
         try {
-          const parsed = (await errCtx.json()) as { error?: string };
-          if (parsed?.error) message = parsed.error;
+          const rawText = (await errCtx.text()).trim();
+          if (rawText) {
+            try {
+              const parsed = JSON.parse(rawText) as { error?: string; message?: string; msg?: string };
+              const extracted = parsed?.error || parsed?.message || parsed?.msg;
+              if (extracted) {
+                message = extracted;
+              }
+            } catch {
+              if (!rawText.startsWith('<') && rawText.length <= 300) {
+                message = rawText;
+              }
+            }
+          }
         } catch {
-          // keep generic message
+          // Keep extracted error.message fallback
         }
       }
+
       throw new Error(message);
     }
 
@@ -111,7 +142,9 @@ export const competitionService = {
       !resPayload?.session?.refresh_token ||
       !resPayload?.team
     ) {
-      throw new Error(resPayload?.error ?? 'Unable to complete team registration.');
+      throw new Error(
+        resPayload?.error ?? 'Unable to complete team registration.'
+      );
     }
 
     const { error: sessionError } = await supabase.auth.setSession({
@@ -120,7 +153,9 @@ export const competitionService = {
     });
 
     if (sessionError) {
-      throw new Error('Team registered, but failed to establish authenticated session.');
+      throw new Error(
+        'Team registered, but failed to establish authenticated session.'
+      );
     }
 
     return resPayload.team;
@@ -132,6 +167,7 @@ export const competitionService = {
     }
 
     const normalizedId = teamId.trim().toUpperCase();
+
     const { data, error } = await supabase.functions.invoke('team-login', {
       body: {
         team_id: normalizedId,
@@ -140,17 +176,18 @@ export const competitionService = {
     });
 
     if (error) {
-      // Extract generic JSON error returned by the Edge Function (e.g. 401 or 429)
       let message = 'Invalid Team ID or password.';
       const errCtx = (error as { context?: Response }).context;
+
       if (errCtx && typeof errCtx.json === 'function') {
         try {
           const parsed = (await errCtx.json()) as { error?: string };
           if (parsed?.error) message = parsed.error;
         } catch {
-          // keep generic message
+          // Keep generic message
         }
       }
+
       throw new Error(message);
     }
 
@@ -160,8 +197,14 @@ export const competitionService = {
       error?: string;
     } | null;
 
-    if (!payload?.session?.access_token || !payload?.session?.refresh_token || !payload?.team) {
-      throw new Error(payload?.error ?? 'Invalid Team ID or password.');
+    if (
+      !payload?.session?.access_token ||
+      !payload?.session?.refresh_token ||
+      !payload?.team
+    ) {
+      throw new Error(
+        payload?.error ?? 'Invalid Team ID or password.'
+      );
     }
 
     const { error: sessionError } = await supabase.auth.setSession({
@@ -180,9 +223,13 @@ export const competitionService = {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getCurrentTeam();
     }
+
     const {
       data: { user },
+      error: authError,
     } = await supabase.auth.getUser();
+
+    if (authError) throw new Error(authError.message);
     if (!user) return null;
 
     const { data, error } = await supabase
@@ -190,7 +237,9 @@ export const competitionService = {
       .select(TEAM_SAFE_COLUMNS)
       .eq('user_id', user.id)
       .maybeSingle();
+
     if (error) throw new Error(error.message);
+
     return (data as Team) ?? null;
   },
 
@@ -198,21 +247,28 @@ export const competitionService = {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getTeamSubmissions(teamUuid);
     }
+
     const { data, error } = await supabase
       .from('round_submissions')
       .select('*')
       .eq('team_uuid', teamUuid);
+
     if (error) throw new Error(error.message);
     return (data ?? []) as RoundSubmission[];
   },
 
-  async getRoundWorkspace(teamUuid: string, roundId: 1 | 2): Promise<RoundWorkspace> {
+  async getRoundWorkspace(
+    teamUuid: string,
+    roundId: 1 | 2
+  ): Promise<RoundWorkspace> {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.getRoundWorkspace(teamUuid, roundId);
     }
+
     const { data, error } = await supabase.rpc('get_round_workspace', {
       p_round_id: roundId,
     });
+
     if (error) throw new Error(error.message);
     return data as RoundWorkspace;
   },
@@ -224,24 +280,36 @@ export const competitionService = {
     answerText: string
   ): Promise<string> {
     if (!isSupabaseConfigured || !supabase) {
-      return localStore.saveTeamAnswer(teamUuid, roundId, questionId, answerText);
+      return localStore.saveTeamAnswer(
+        teamUuid,
+        roundId,
+        questionId,
+        answerText
+      );
     }
+
     const { data, error } = await supabase.rpc('save_team_answer', {
       p_round_id: roundId,
       p_question_id: questionId,
       p_answer_text: answerText,
     });
+
     if (error) throw new Error(error.message);
     return data as string;
   },
 
-  async submitRoundAttempt(teamUuid: string, roundId: 1 | 2): Promise<SubmitRoundResult> {
+  async submitRoundAttempt(
+    teamUuid: string,
+    roundId: 1 | 2
+  ): Promise<SubmitRoundResult> {
     if (!isSupabaseConfigured || !supabase) {
       return localStore.submitRoundAttempt(teamUuid, roundId);
     }
+
     const { data, error } = await supabase.rpc('submit_round_attempt', {
       p_round_id: roundId,
     });
+
     if (error) throw new Error(error.message);
     return data as SubmitRoundResult;
   },
@@ -251,33 +319,63 @@ export const competitionService = {
       localStore.logoutTeam();
       return;
     }
+
     await supabase.auth.signOut();
   },
 
-  // ---------------- ADMIN AUTH & OPERATIONS (SUPABASE ONLY) ----------------
+  // ---------------- ADMIN AUTH & OPERATIONS ----------------
+
   async loginAdmin(email: string, password: string): Promise<AdminUser> {
     const client = requireSupabase();
+
     const { data, error } = await client.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
+
     if (error || !data.user) {
       throw new Error(error?.message ?? 'Authentication failed.');
     }
 
-    const admin = await this.getCurrentAdmin();
-    if (!admin) {
+    try {
+      const admin = await this.getCurrentAdmin();
+
+      if (!admin) {
+        await client.auth.signOut();
+
+        throw new Error(
+          'This account does not have administrator privileges. Check the admin_users table.'
+        );
+      }
+
+      return admin;
+    } catch (verificationError) {
       await client.auth.signOut();
-      throw new Error('This account does not have administrator privileges.');
+
+      if (verificationError instanceof Error) {
+        throw verificationError;
+      }
+
+      throw new Error('Unable to verify administrator privileges.');
     }
-    return admin;
   },
 
   async getCurrentAdmin(): Promise<AdminUser | null> {
-    if (!isSupabaseConfigured || !supabase) return null;
+    if (!isSupabaseConfigured || !supabase) {
+      return null;
+    }
+
     const {
       data: { user },
+      error: authError,
     } = await supabase.auth.getUser();
+
+    if (authError) {
+      throw new Error(
+        `Admin authentication check failed: ${authError.message}`
+      );
+    }
+
     if (!user) return null;
 
     const { data, error } = await supabase
@@ -285,24 +383,39 @@ export const competitionService = {
       .select('user_id, email, full_name')
       .eq('user_id', user.id)
       .maybeSingle();
-    if (error || !data) return null;
+
+    if (error) {
+      throw new Error(
+        `Admin permission verification failed: ${error.message}`
+      );
+    }
+
+    if (!data) return null;
+
     return data as AdminUser;
   },
 
   async adminGetTeams(): Promise<Team[]> {
     const client = requireSupabase();
+
     const { data, error } = await client
       .from('teams')
       .select(TEAM_SAFE_COLUMNS)
       .order('total_score', { ascending: false })
       .order('created_at', { ascending: true });
+
     if (error) throw new Error(error.message);
+
     return (data ?? []) as Team[];
   },
 
   async adminDeleteTeam(teamUuid: string): Promise<void> {
     const client = requireSupabase();
-    const { error } = await client.rpc('admin_delete_team', { p_team_uuid: teamUuid });
+
+    const { error } = await client.rpc('admin_delete_team', {
+      p_team_uuid: teamUuid,
+    });
+
     if (error) throw new Error(error.message);
   },
 
@@ -314,6 +427,7 @@ export const competitionService = {
     adjustmentNote: string
   ): Promise<Team> {
     const client = requireSupabase();
+
     const { data, error } = await client.rpc('admin_update_team_scores', {
       p_team_uuid: teamUuid,
       p_round1_score: round1Score,
@@ -321,16 +435,23 @@ export const competitionService = {
       p_manual_adjustment: manualAdjustment,
       p_adjustment_note: adjustmentNote,
     });
+
     if (error) throw new Error(error.message);
+
     return data as Team;
   },
 
-  async adminRecalculateScores(roundId: number | null = null): Promise<number> {
+  async adminRecalculateScores(
+    roundId: number | null = null
+  ): Promise<number> {
     const client = requireSupabase();
+
     const { data, error } = await client.rpc('admin_recalculate_scores', {
       p_round_id: roundId,
     });
+
     if (error) throw new Error(error.message);
+
     return (data as number) ?? 0;
   },
 
@@ -348,54 +469,77 @@ export const competitionService = {
     }>
   ): Promise<Round> {
     const client = requireSupabase();
+
     const { data, error } = await client
       .from('rounds')
       .update(updates)
       .eq('id', roundId)
       .select()
       .single();
+
     if (error) throw new Error(error.message);
+
     return data as Round;
   },
 
   async adminGetQuestions(): Promise<QuestionAdmin[]> {
     const client = requireSupabase();
+
     const { data, error } = await client
       .from('questions')
       .select('*')
       .order('round_id', { ascending: true })
       .order('order_index', { ascending: true });
+
     if (error) throw new Error(error.message);
+
     return (data ?? []) as QuestionAdmin[];
   },
 
   async adminUpsertQuestion(
-    question: Omit<QuestionAdmin, 'id' | 'created_at'> & { id?: string }
+    question: Omit<QuestionAdmin, 'id' | 'created_at'> & {
+      id?: string;
+    }
   ): Promise<QuestionAdmin> {
     const client = requireSupabase();
+
     if (question.id) {
       const { id, ...rest } = question;
+
       const { data, error } = await client
         .from('questions')
-        .update({ ...rest, updated_at: new Date().toISOString() })
+        .update({
+          ...rest,
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', id)
         .select()
         .single();
+
       if (error) throw new Error(error.message);
+
       return data as QuestionAdmin;
     }
+
     const { data, error } = await client
       .from('questions')
       .insert(question)
       .select()
       .single();
+
     if (error) throw new Error(error.message);
+
     return data as QuestionAdmin;
   },
 
   async adminDeleteQuestion(questionId: string): Promise<void> {
     const client = requireSupabase();
-    const { error } = await client.from('questions').delete().eq('id', questionId);
+
+    const { error } = await client
+      .from('questions')
+      .delete()
+      .eq('id', questionId);
+
     if (error) throw new Error(error.message);
   },
 
@@ -406,18 +550,31 @@ export const competitionService = {
     pinned: boolean
   ): Promise<Announcement> {
     const client = requireSupabase();
+
     const { data, error } = await client
       .from('announcements')
-      .insert({ title, body, priority, pinned })
+      .insert({
+        title,
+        body,
+        priority,
+        pinned,
+      })
       .select()
       .single();
+
     if (error) throw new Error(error.message);
+
     return data as Announcement;
   },
 
   async adminDeleteAnnouncement(id: string): Promise<void> {
     const client = requireSupabase();
-    const { error } = await client.from('announcements').delete().eq('id', id);
+
+    const { error } = await client
+      .from('announcements')
+      .delete()
+      .eq('id', id);
+
     if (error) throw new Error(error.message);
   },
 };

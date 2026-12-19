@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { competitionService } from '../services/competitionService';
-import type { Team, TeamMember } from '../types/competition';
+import type { Team } from '../types/competition';
+
+interface MemberFormRow {
+  name: string;
+  email: string;
+}
 
 export function RegisterPage() {
   const { setTeam } = useAuth();
@@ -23,9 +28,7 @@ export function RegisterPage() {
   const [leaderName, setLeaderName] = useState('');
   const [leaderEmail, setLeaderEmail] = useState('');
   const [leaderPhone, setLeaderPhone] = useState('');
-  const [members, setMembers] = useState<TeamMember[]>([
-    { name: '', email: '', role: 'Member' },
-  ]);
+  const [members, setMembers] = useState<MemberFormRow[]>([{ name: '', email: '' }]);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -35,14 +38,14 @@ export function RegisterPage() {
 
   const addMember = () => {
     if (members.length >= 3) return;
-    setMembers((prev) => [...prev, { name: '', email: '', role: 'Member' }]);
+    setMembers((prev) => [...prev, { name: '', email: '' }]);
   };
 
   const removeMember = (idx: number) => {
     setMembers((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const updateMember = (idx: number, field: keyof TeamMember, value: string) => {
+  const updateMember = (idx: number, field: keyof MemberFormRow, value: string) => {
     setMembers((prev) =>
       prev.map((m, i) => (i === idx ? { ...m, [field]: value } : m))
     );
@@ -75,6 +78,18 @@ export function RegisterPage() {
       setError('All team leader details (name, email, phone) are required.');
       return;
     }
+    for (let i = 0; i < members.length; i++) {
+      const mName = members[i].name.trim();
+      const mEmail = members[i].email.trim();
+      if (mEmail && !mName) {
+        setError(`Please enter a full name for Member ${i + 1}.`);
+        return;
+      }
+      if (mName && mName.length < 2) {
+        setError(`Member ${i + 1} name must be at least 2 characters.`);
+        return;
+      }
+    }
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
       return;
@@ -98,7 +113,7 @@ export function RegisterPage() {
       setTeam(team);
       setCreatedTeam(team);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed.');
+      setError(err instanceof Error ? err.message : 'Unable to complete team registration.');
     } finally {
       setSubmitting(false);
     }
@@ -283,7 +298,8 @@ export function RegisterPage() {
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
               <Users className="w-4 h-4 text-cyan-400" />
-              3. Team Members <span className="text-xs font-normal text-slate-400">(Up to 3 additional)</span>
+              3. Team Members{' '}
+              <span className="text-xs font-normal text-slate-400">(Up to 3 additional)</span>
             </h2>
             {members.length < 3 && (
               <button
@@ -313,21 +329,14 @@ export function RegisterPage() {
                     value={member.name}
                     onChange={(e) => updateMember(idx, 'name', e.target.value)}
                     placeholder={`Member ${idx + 1} Full Name`}
-                    className="sm:col-span-4 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
+                    className="sm:col-span-5 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
                   />
                   <input
                     type="email"
                     value={member.email}
                     onChange={(e) => updateMember(idx, 'email', e.target.value)}
-                    placeholder="Member Email"
-                    className="sm:col-span-4 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-                  />
-                  <input
-                    type="text"
-                    value={member.role}
-                    onChange={(e) => updateMember(idx, 'role', e.target.value)}
-                    placeholder="Role (e.g. Security Analyst)"
-                    className="sm:col-span-3 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
+                    placeholder={`Member ${idx + 1} Email`}
+                    className="sm:col-span-6 px-3 py-2 rounded-lg bg-[#081024] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
                   />
                   <button
                     type="button"

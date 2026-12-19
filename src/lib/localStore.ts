@@ -348,7 +348,13 @@ export const localStore = {
       leader_name: payload.leaderName.trim(),
       leader_email: payload.leaderEmail.trim(),
       leader_phone: payload.leaderPhone.trim(),
-      members: payload.members.filter((m) => m.name.trim().length > 0),
+      members: payload.members
+        .filter((m) => m.name.trim().length > 0)
+        .map((m) => ({
+          name: m.name.trim(),
+          email: m.email.trim(),
+          role: 'Member',
+        })),
       round1_score: 0,
       round2_score: 0,
       manual_adjustment: 0,

@@ -245,6 +245,14 @@ function createMockEdgeHarness() {
                 filters.push({ type: 'eq', col, val });
                 return query;
               },
+              async limit(n) {
+                const matches = db.teams.filter((r) =>
+                  filters.every((f) =>
+                    f.type === 'ilike' ? f.regex.test(String(r[f.col])) : r[f.col] === f.val
+                  )
+                );
+                return { data: matches.slice(0, n), error: null };
+              },
               async maybeSingle() {
                 const match = db.teams.find((r) =>
                   filters.every((f) =>
@@ -362,7 +370,7 @@ test('E2E Edge Functions: register -> wildcard duplicate safety -> login -> mism
       body: JSON.stringify(body),
     });
 
-  // 1. Register team with underscore in name ("Bug_Hunters")
+  // 1. Register team with underscore in name ("Bug_Hunters") and member without explicit role
   const regRes = await registerHandler(
     makeReq({
       team_name: 'Bug_Hunters',
@@ -370,7 +378,7 @@ test('E2E Edge Functions: register -> wildcard duplicate safety -> login -> mism
       leader_name: 'Alice',
       leader_email: 'alice_1@tech.edu',
       leader_phone: '+91 9876543210',
-      members: [{ name: 'Bob', email: 'bob@tech.edu', role: 'Member' }],
+      members: [{ name: 'Bob', email: 'bob@tech.edu' }],
       password: 'Password123!',
     }),
     info
@@ -378,6 +386,7 @@ test('E2E Edge Functions: register -> wildcard duplicate safety -> login -> mism
   assert.equal(regRes.status, 201);
   const regJson = await regRes.json();
   assert.match(regJson.team.team_id, /^BH26-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
+  assert.equal(regJson.team.members[0].role, 'Member');
   assert.equal(regJson.team.auth_email, undefined);
   assert.equal(regJson.team.user_id, undefined);
   assert.ok(regJson.session.access_token);
@@ -472,7 +481,7 @@ test('E2E Edge Functions: register -> wildcard duplicate safety -> login -> mism
     ),
     info
   );
-  assert.equal(failInsertRes.status, 500);
+  assert.equal(failInsertRes.status, 400);
   assert.equal(db.authUsers.size, authCountBefore);
 });
 
@@ -490,7 +499,7 @@ test('Admin login verification, admin delete team, public leaderboard, and respo
   assert.match(serviceSrc, /if \(!admin\)[\s\S]*?await client\.auth\.signOut\(\)/);
 
   // Admin delete team calls server-side admin_delete_team RPC
-  assert.match(serviceSrc, /rpc\('admin_delete_team',\s*\{\s*p_team_uuid:\s*teamUuid\s*\}\)/);
+  assert.match(serviceSrc, /rpc\('admin_delete_team',\s*\{\s*p_team_uuid:\s*teamUuid,?\s*\}\)/);
   assert.match(adminPage, /adminDeleteTeam\(deleteTarget\.id\)/);
 
   // Public leaderboard accessible without login & wrapped in overflow-x-auto for mobile

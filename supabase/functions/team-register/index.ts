@@ -233,7 +233,6 @@ function validatePayload(body: Record<string, unknown>): {
     const rec = item as Record<string, unknown>;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     const email = typeof rec.email === 'string' ? rec.email.trim() : '';
-    const role = typeof rec.role === 'string' ? rec.role.trim() : 'Member';
 
     // Skip completely empty optional rows
     if (!name && !email) continue;
@@ -250,17 +249,11 @@ function validatePayload(body: Record<string, unknown>): {
         error: `Team member #${i + 1} has an invalid email address.`,
       };
     }
-    if (role.length > 60 || hasControlChars(role)) {
-      return {
-        ok: false,
-        error: `Team member #${i + 1} role must be 60 characters or fewer.`,
-      };
-    }
 
     members.push({
       name,
       email,
-      role: role || 'Member',
+      role: 'Member',
     });
   }
 
@@ -337,14 +330,20 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const rateLimitSecret = Deno.env.get('RATE_LIMIT_SECRET')?.trim();
 
-    if (
-      !supabaseUrl ||
-      !supabaseAnonKey ||
-      !serviceRoleKey ||
-      !rateLimitSecret ||
-      rateLimitSecret.length < 32
-    ) {
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 500);
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
+      console.error('Missing core Supabase environment variables in team-register');
+      return jsonResponse(
+        { error: 'Registration service is not configured on the server.' },
+        500
+      );
+    }
+
+    if (!rateLimitSecret || rateLimitSecret.length < 32) {
+      console.error('Missing or weak RATE_LIMIT_SECRET in team-register');
+      return jsonResponse(
+        { error: 'Server configuration error: RATE_LIMIT_SECRET secret is missing or invalid.' },
+        500
+      );
     }
 
     let body: Record<string, unknown> | null = null;
@@ -369,7 +368,10 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
     const clientIp = extractTrustedClientIp(req, info);
     if (!clientIp) {
       console.error('Missing trusted client IP source');
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 503);
+      return jsonResponse(
+        { error: 'Unable to verify your client network address. Please try again.' },
+        503
+      );
     }
 
     const ipKey = `reg_ip:${await hmacIpKey(clientIp, rateLimitSecret)}`;
@@ -384,7 +386,18 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
     );
 
     if (rateError || typeof rateData?.allowed !== 'boolean') {
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 503);
+      console.error('consume_team_registration_attempt failed:', rateError);
+      const isMissingRpc =
+        rateError?.code === 'PGRST202' ||
+        (rateError?.message ?? '').includes('consume_team_registration_attempt');
+      return jsonResponse(
+        {
+          error: isMissingRpc
+            ? 'Database registration rate-limit function is missing. Apply migration 003_team_registration_hardening.sql.'
+            : 'Registration rate-limit check failed. Please verify database setup.',
+        },
+        503
+      );
     }
 
     if (!rateData.allowed) {
@@ -399,32 +412,34 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
     const input = validation.data;
 
     // Prevent duplicate team names and duplicate leader emails (exact case-insensitive match)
-    const { data: dupName, error: dupNameErr } = await serviceClient
+    const { data: dupNameRows, error: dupNameErr } = await serviceClient
       .from('teams')
       .select('id')
       .ilike('team_name', escapeLikePattern(input.teamName))
-      .maybeSingle();
+      .limit(1);
 
     if (dupNameErr) {
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 503);
+      console.error('Duplicate team_name check failed:', dupNameErr);
+      return jsonResponse({ error: 'Unable to verify team name availability.' }, 503);
     }
-    if (dupName) {
+    if ((dupNameRows?.length ?? 0) > 0) {
       return jsonResponse(
         { error: `Team name "${input.teamName}" is already registered.` },
         409
       );
     }
 
-    const { data: dupEmail, error: dupEmailErr } = await serviceClient
+    const { data: dupEmailRows, error: dupEmailErr } = await serviceClient
       .from('teams')
       .select('id')
       .ilike('leader_email', escapeLikePattern(input.leaderEmail))
-      .maybeSingle();
+      .limit(1);
 
     if (dupEmailErr) {
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 503);
+      console.error('Duplicate leader_email check failed:', dupEmailErr);
+      return jsonResponse({ error: 'Unable to verify leader email availability.' }, 503);
     }
-    if (dupEmail) {
+    if ((dupEmailRows?.length ?? 0) > 0) {
       return jsonResponse(
         { error: 'A team with this team leader email is already registered.' },
         409
@@ -444,7 +459,19 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
     });
 
     if (createAuthErr || !createdAuth.user?.id) {
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 500);
+      console.error('auth.admin.createUser failed:', createAuthErr);
+      const authMsg = createAuthErr?.message ?? '';
+      const isValidationErr =
+        (createAuthErr as { status?: number } | null)?.status === 422 ||
+        /password|weak|length|character/i.test(authMsg);
+      return jsonResponse(
+        {
+          error: isValidationErr && authMsg
+            ? authMsg
+            : 'Unable to create team authentication credentials.',
+        },
+        isValidationErr ? 400 : 500
+      );
     }
 
     createdUserId = createdAuth.user.id;
@@ -489,27 +516,44 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
       }
 
       // Clean up auth user on any failure to avoid orphan accounts
+      console.error('teams insert failed:', insertErr);
       await serviceClient.auth.admin.deleteUser(createdUserId).catch(() => undefined);
       createdUserId = null;
 
       if (
         pgCode === '23505' &&
-        (errMsg.includes('idx_teams_team_name_lower') ||
-          errMsg.includes('teams_team_name_key') ||
-          errMsg.includes('idx_teams_leader_email_lower'))
+        (errMsg.includes('idx_teams_team_name_lower') || errMsg.includes('teams_team_name_key'))
       ) {
         return jsonResponse(
-          { error: 'Team name or team leader email is already registered.' },
+          { error: `Team name "${input.teamName}" is already registered.` },
           409
         );
       }
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 500);
+      if (pgCode === '23505' && errMsg.includes('idx_teams_leader_email_lower')) {
+        return jsonResponse(
+          { error: 'A team with this team leader email is already registered.' },
+          409
+        );
+      }
+      if (pgCode === '23514' || pgCode === '23502') {
+        return jsonResponse(
+          { error: 'Team registration data failed database validation.' },
+          400
+        );
+      }
+      return jsonResponse(
+        { error: 'Unable to save team registration to the database.' },
+        500
+      );
     }
 
     if (!insertedTeam) {
       await serviceClient.auth.admin.deleteUser(createdUserId).catch(() => undefined);
       createdUserId = null;
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 500);
+      return jsonResponse(
+        { error: 'Unable to assign a unique Team ID. Please try again.' },
+        500
+      );
     }
 
     // Issue authenticated session for the newly registered team
@@ -528,12 +572,20 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
       !signInData.user ||
       signInData.user.id !== insertedTeam.user_id
     ) {
+      console.error('Post-registration signInWithPassword failed:', signInErr);
       // Roll back DB & Auth record so the team is not left without their Team ID
       await serviceClient.from('teams').delete().eq('id', insertedTeam.id);
       insertedTeamId = null;
       await serviceClient.auth.admin.deleteUser(createdUserId).catch(() => undefined);
       createdUserId = null;
-      return jsonResponse({ error: GENERIC_SERVER_ERROR }, 500);
+      return jsonResponse(
+        {
+          error: signInErr?.message
+            ? `Team sign-in verification failed: ${signInErr.message}`
+            : 'Unable to create authenticated session for the new team.',
+        },
+        500
+      );
     }
 
     // Registration succeeded; disable catch-block rollback before returning
