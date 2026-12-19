@@ -2,21 +2,28 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { localStore } from '../lib/localStore';
 import type {
+  AdminEndRoundResult,
+  AdminOverrideViolationResult,
   AdminUser,
   Announcement,
   AnnouncementPriority,
   LeaderboardEntry,
   QuestionAdmin,
+  RecordViolationResult,
   RegistrationPayload,
   Round,
   RoundStatus,
   RoundSubmission,
   RoundWorkspace,
   SubmitRoundResult,
+  TabViolation,
   Team,
 } from '../types/competition';
 
 const TEAM_SAFE_COLUMNS =
+  'id, team_id, team_name, college_name, leader_name, leader_email, leader_phone, members, round1_score, round2_score, manual_adjustment, adjustment_note, violation_penalty, is_disabled, disabled_at, disabled_reason, total_score, created_at, updated_at';
+
+const TEAM_LEGACY_COLUMNS =
   'id, team_id, team_name, college_name, leader_name, leader_email, leader_phone, members, round1_score, round2_score, manual_adjustment, adjustment_note, total_score, created_at, updated_at';
 
 function requireSupabase() {
@@ -246,15 +253,28 @@ export const competitionService = {
     if (authError) throw new Error(authError.message);
     if (!user) return null;
 
-    const { data, error } = await supabase
+    const primary = await supabase
       .from('teams')
       .select(TEAM_SAFE_COLUMNS)
       .eq('user_id', user.id)
       .maybeSingle();
 
+    let teamRow = primary.data as Team | null;
+    let error = primary.error;
+
+    if (error && error.message.includes('does not exist')) {
+      const legacy = await supabase
+        .from('teams')
+        .select(TEAM_LEGACY_COLUMNS)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      teamRow = legacy.data as Team | null;
+      error = legacy.error;
+    }
+
     if (error) throw new Error(error.message);
 
-    return (data as Team) ?? null;
+    return teamRow ?? null;
   },
 
   async getTeamSubmissions(teamUuid: string): Promise<RoundSubmission[]> {
@@ -269,6 +289,42 @@ export const competitionService = {
 
     if (error) throw new Error(error.message);
     return (data ?? []) as RoundSubmission[];
+  },
+
+  async getTeamViolations(teamUuid: string): Promise<TabViolation[]> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.getTeamViolations(teamUuid);
+    }
+
+    const { data, error } = await supabase
+      .from('tab_violations')
+      .select('*')
+      .eq('team_uuid', teamUuid)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      if (error.message.includes('does not exist')) return [];
+      throw new Error(error.message);
+    }
+    return (data ?? []) as TabViolation[];
+  },
+
+  async recordTabViolation(
+    teamUuid: string,
+    roundId: 1 | 2,
+    reason = 'Tab switch / window focus loss'
+  ): Promise<RecordViolationResult> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.recordTabViolation(teamUuid, roundId, reason);
+    }
+
+    const { data, error } = await supabase.rpc('record_tab_violation', {
+      p_round_id: roundId,
+      p_reason: reason,
+    });
+
+    if (error) throw new Error(error.message);
+    return data as RecordViolationResult;
   },
 
   async getRoundWorkspace(
@@ -412,15 +468,159 @@ export const competitionService = {
   async adminGetTeams(): Promise<Team[]> {
     const client = requireSupabase();
 
-    const { data, error } = await client
+    const primary = await client
       .from('teams')
       .select(TEAM_SAFE_COLUMNS)
       .order('total_score', { ascending: false })
       .order('created_at', { ascending: true });
 
+    let teamsList = (primary.data ?? []) as Team[];
+    let error = primary.error;
+
+    if (error && error.message.includes('does not exist')) {
+      const legacy = await client
+        .from('teams')
+        .select(TEAM_LEGACY_COLUMNS)
+        .order('total_score', { ascending: false })
+        .order('created_at', { ascending: true });
+      teamsList = (legacy.data ?? []) as Team[];
+      error = legacy.error;
+    }
+
     if (error) throw new Error(error.message);
 
-    return (data ?? []) as Team[];
+    return teamsList;
+  },
+
+  async adminGetSubmissions(): Promise<RoundSubmission[]> {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('round_submissions')
+      .select('*')
+      .order('round_id', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as RoundSubmission[];
+  },
+
+  async adminGetViolations(): Promise<TabViolation[]> {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('tab_violations')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) {
+      if (error.message.includes('does not exist')) return [];
+      throw new Error(error.message);
+    }
+    return (data ?? []) as TabViolation[];
+  },
+
+  async adminSetTeamDisabled(
+    teamUuid: string,
+    disabled: boolean,
+    reason = ''
+  ): Promise<Team> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminSetTeamDisabled(teamUuid, disabled, reason);
+    }
+
+    const { data, error } = await supabase.rpc('admin_set_team_disabled', {
+      p_team_uuid: teamUuid,
+      p_disabled: disabled,
+      p_reason: reason,
+    });
+
+    if (error) throw new Error(error.message);
+    return data as Team;
+  },
+
+  async adminOverrideViolation(
+    teamUuid: string,
+    roundId: 1 | 2,
+    violationCount = 0,
+    waivePenalty = true,
+    unlock = true,
+    note = ''
+  ): Promise<AdminOverrideViolationResult> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminOverrideViolation(
+        teamUuid,
+        roundId,
+        violationCount,
+        waivePenalty,
+        unlock,
+        note
+      );
+    }
+
+    const { data, error } = await supabase.rpc('admin_override_violation', {
+      p_team_uuid: teamUuid,
+      p_round_id: roundId,
+      p_violation_count: violationCount,
+      p_waive_penalty: waivePenalty,
+      p_unlock: unlock,
+      p_note: note,
+    });
+
+    if (error) throw new Error(error.message);
+    return data as AdminOverrideViolationResult;
+  },
+
+  async adminStartRound(roundId: 1 | 2, durationMinutes?: number): Promise<Round> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminStartRound(roundId, durationMinutes);
+    }
+    const { data, error } = await supabase.rpc('admin_start_round', {
+      p_round_id: roundId,
+      p_duration_minutes: durationMinutes ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return data as Round;
+  },
+
+  async adminPauseRound(roundId: 1 | 2): Promise<Round> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminPauseRound(roundId);
+    }
+    const { data, error } = await supabase.rpc('admin_pause_round', {
+      p_round_id: roundId,
+    });
+    if (error) throw new Error(error.message);
+    return data as Round;
+  },
+
+  async adminResumeRound(roundId: 1 | 2): Promise<Round> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminResumeRound(roundId);
+    }
+    const { data, error } = await supabase.rpc('admin_resume_round', {
+      p_round_id: roundId,
+    });
+    if (error) throw new Error(error.message);
+    return data as Round;
+  },
+
+  async adminCloseRound(roundId: 1 | 2): Promise<Round> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminCloseRound(roundId);
+    }
+    const { data, error } = await supabase.rpc('admin_close_round', {
+      p_round_id: roundId,
+    });
+    if (error) throw new Error(error.message);
+    return data as Round;
+  },
+
+  async adminEndRound(roundId: 1 | 2): Promise<AdminEndRoundResult> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminEndRound(roundId);
+    }
+    const { data, error } = await supabase.rpc('admin_end_round', {
+      p_round_id: roundId,
+    });
+    if (error) throw new Error(error.message);
+    return data as AdminEndRoundResult;
   },
 
   async adminDeleteTeam(teamUuid: string): Promise<void> {

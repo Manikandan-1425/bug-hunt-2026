@@ -22,6 +22,10 @@ export interface Team {
   round2_score: number;
   manual_adjustment: number;
   adjustment_note?: string;
+  violation_penalty?: number;
+  is_disabled?: boolean;
+  disabled_at?: string | null;
+  disabled_reason?: string;
   total_score: number;
   created_at: string;
   updated_at?: string;
@@ -37,8 +41,10 @@ export interface Round {
   max_score: number;
   starts_at: string | null;
   ends_at: string | null;
+  paused_at?: string | null;
+  remaining_seconds?: number | null;
   closed_at?: string | null;
-  close_reason?: 'manual' | 'expired' | null;
+  close_reason?: 'manual' | 'ended' | 'expired' | null;
   updated_at?: string;
 }
 
@@ -71,6 +77,42 @@ export interface RoundSubmission {
   submitted_at: string | null;
   status: 'in_progress' | 'submitted';
   score: number;
+  violation_count?: number;
+  penalty_applied?: number;
+  is_locked?: boolean;
+  locked_reason?: string | null;
+  last_violation_at?: string | null;
+}
+
+export interface TabViolation {
+  id: string;
+  team_uuid: string;
+  round_id: 1 | 2;
+  violation_number: number;
+  penalty_marks: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface RecordViolationResult {
+  recorded: boolean;
+  violation_count?: number;
+  penalty_applied?: number;
+  penalty_added?: number;
+  is_locked?: boolean;
+  locked_reason?: string | null;
+  total_score?: number;
+  reason?: string;
+}
+
+export interface AdminOverrideViolationResult {
+  submission: RoundSubmission;
+  team: Team;
+}
+
+export interface AdminEndRoundResult {
+  round: Round;
+  auto_submitted: number;
 }
 
 export interface RoundWorkspace {

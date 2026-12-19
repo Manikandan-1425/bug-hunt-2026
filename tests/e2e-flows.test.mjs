@@ -635,9 +635,9 @@ test('Round synchronization, 00:00 auto-close persistence, and manual Close Roun
 
   assert.match(migration006, /ALTER PUBLICATION supabase_realtime ADD TABLE public\.rounds/);
   assert.match(migration006, /CREATE OR REPLACE FUNCTION public\.sync_expired_rounds\(\)/);
-  assert.match(teamDash, /team-rounds-sync/);
+  assert.match(teamDash, /team-dashboard-/);
   assert.match(adminDash, /admin-rounds-sync/);
-  assert.match(arena, /arena-round-/);
+  assert.match(arena, /arena-\$\{teamUuid\}-\$\{roundId\}/);
 });
 
 // ---------------- 5. 140-Mark Architecture, 30 Questions & Round 2 Normalization ----------------
@@ -749,4 +749,187 @@ test('30-question bank quotas, Round 2 multiline normalization, and 140-mark ide
   assert.match(arenaSrc, /<textarea[\s\S]*answers\[currentQ\.id\]/);
   assert.match(adminSrc, /questionDraft\.question_type === 'text'[\s\S]*?<textarea/);
   assert.doesNotMatch(arenaSrc, /correct_answer/);
+});
+
+// ---------------- 6. Multi-Session Realtime Sync, Pause/Resume, Violations & Revocation ----------------
+test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resume, announcements, tab violations, overrides, disable/delete', async () => {
+  const memStorage = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+    setItem: (k, v) => memStorage.set(k, String(v)),
+    removeItem: (k) => memStorage.delete(k),
+    clear: () => memStorage.clear(),
+  };
+
+  const { localStore } = loadTsModule(path.join(ROOT, 'src', 'lib', 'localStore.ts'));
+  const { getParticipantRoundStatus } = loadTsModule(path.join(ROOT, 'src', 'lib', 'roundStatus.ts'));
+
+  // Two distinct registered participants
+  const p1 = await localStore.registerTeam({
+    teamName: 'Alpha Exploit',
+    collegeName: 'IIT Madras',
+    leaderName: 'Arjun V',
+    leaderEmail: 'arjun@iitm.ac.in',
+    leaderPhone: '+91 98765 22221',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  const p2 = await localStore.registerTeam({
+    teamName: 'Beta Binary',
+    collegeName: 'NIT Trichy',
+    leaderName: 'Meera K',
+    leaderEmail: 'meera@nitt.edu',
+    leaderPhone: '+91 98765 22222',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  // Start clean Round 1 via Admin
+  const startedR1 = localStore.adminStartRound(1, 30);
+  assert.equal(startedR1.status, 'active');
+  assert.ok(startedR1.ends_at);
+  assert.equal(getParticipantRoundStatus(startedR1, null), 'Round Open');
+
+  // Both participants receive identical round state & enter Round 1
+  const p1WsInit = localStore.getRoundWorkspace(p1.id, 1);
+  const p2WsInit = localStore.getRoundWorkspace(p2.id, 1);
+  assert.equal(p1WsInit.round.ends_at, p2WsInit.round.ends_at);
+  assert.equal(getParticipantRoundStatus(p1WsInit.round, p1WsInit.submission), 'Round Running');
+  assert.equal(getParticipantRoundStatus(p2WsInit.round, p2WsInit.submission), 'Round Running');
+
+  // P1 & P2 answer Round 1 Q1 (worth 2 marks) and P1 also answers Q2 (worth 2 marks)
+  localStore.saveTeamAnswer(p1.id, 1, p1WsInit.questions[0].id, 'Change i <= n to i < n');
+  localStore.saveTeamAnswer(
+    p1.id,
+    1,
+    p1WsInit.questions[1].id,
+    'Line 2 uses assignment (=) instead of equality comparison (==)'
+  );
+  localStore.saveTeamAnswer(p2.id, 1, p2WsInit.questions[0].id, 'Change i <= n to i < n');
+
+  // Admin Pauses Round 1 -> both participants transition to Round Paused with preserved remaining_seconds & writes blocked
+  const pausedR1 = localStore.adminPauseRound(1);
+  assert.equal(pausedR1.status, 'paused');
+  assert.ok((pausedR1.remaining_seconds ?? 0) > 1700 && (pausedR1.remaining_seconds ?? 0) <= 1800);
+  assert.equal(pausedR1.ends_at, null);
+  assert.equal(getParticipantRoundStatus(pausedR1, p1WsInit.submission), 'Round Paused');
+  assert.equal(getParticipantRoundStatus(pausedR1, p2WsInit.submission), 'Round Paused');
+  assert.throws(
+    () => localStore.saveTeamAnswer(p1.id, 1, p1WsInit.questions[2].id, 'nope'),
+    /paused/i
+  );
+
+  // Admin Resumes Round 1 -> timer resumes cleanly for all participants using remaining_seconds
+  const resumedR1 = localStore.adminResumeRound(1);
+  assert.equal(resumedR1.status, 'active');
+  assert.ok(resumedR1.ends_at);
+  assert.equal(getParticipantRoundStatus(resumedR1, p1WsInit.submission), 'Round Running');
+
+  // Tab Switching Violations on Participant 1:
+  // Violation #1: Warning only (0 penalty, unlocked)
+  const v1 = localStore.recordTabViolation(p1.id, 1, 'Browser tab switched');
+  assert.equal(v1.recorded, true);
+  assert.equal(v1.violation_count, 1);
+  assert.equal(v1.penalty_applied, 0);
+  assert.equal(v1.is_locked, false);
+
+  // Admin End Round 1 -> auto-submits, grades, and locks attempts for both P1 (4) and P2 (2)
+  const endR1 = localStore.adminEndRound(1);
+  assert.equal(endR1.round.status, 'completed');
+  assert.equal(endR1.round.close_reason, 'ended');
+  assert.equal(endR1.auto_submitted, 2);
+
+  const p1SubsAfterEnd = localStore.getTeamSubmissions(p1.id);
+  const p2SubsAfterEnd = localStore.getTeamSubmissions(p2.id);
+  assert.equal(p1SubsAfterEnd[0].score, 4);
+  assert.equal(p2SubsAfterEnd[0].score, 2);
+  assert.equal(getParticipantRoundStatus(endR1.round, p1SubsAfterEnd[0]), 'Attempt Locked');
+  assert.equal(getParticipantRoundStatus(endR1.round, p2SubsAfterEnd[0]), 'Attempt Locked');
+
+  // Admin starts Round 2 -> all teams qualify (no elimination)
+  const startedR2 = localStore.adminStartRound(2, 30);
+  assert.equal(startedR2.status, 'active');
+  assert.equal(getParticipantRoundStatus(startedR2, null), 'Round Open');
+
+  const p1R2Ws = localStore.getRoundWorkspace(p1.id, 2);
+  localStore.saveTeamAnswer(p1.id, 2, p1R2Ws.questions[0].id, 'O:1\nE:4\nO:3\nE:8');
+
+  // P1 Tab Violation #1 (warning), Violation #2 (-5 marks penalty reflected on score & leaderboard), Violation #3 (Attempt Locked!)
+  const r2v1 = localStore.recordTabViolation(p1.id, 2);
+  assert.equal(r2v1.violation_count, 1);
+  assert.equal(r2v1.penalty_applied, 0);
+  assert.equal(r2v1.is_locked, false);
+
+  const r2v2 = localStore.recordTabViolation(p1.id, 2);
+  assert.equal(r2v2.violation_count, 2);
+  assert.equal(r2v2.penalty_applied, 5);
+  assert.equal(r2v2.is_locked, false);
+  // P1 had R1 score = 4; after -5 penalty total_score floors at 0 immediately
+  assert.equal(r2v2.total_score, 0);
+
+  const r2v3 = localStore.recordTabViolation(p1.id, 2);
+  assert.equal(r2v3.violation_count, 3);
+  assert.equal(r2v3.is_locked, true);
+  // Round 2 answer (10) + R1 (4) - penalty (5) = 9
+  assert.equal(r2v3.total_score, 9);
+
+  // Admin Override unlocks P1 Round 2 and waives -5 penalty -> status returns to Round Running & score restored!
+  const overrideRes = localStore.adminOverrideViolation(p1.id, 2, 0, true, true, 'Verified false trigger');
+  assert.equal(overrideRes.submission.is_locked, false);
+  assert.equal(overrideRes.submission.violation_count, 0);
+  assert.equal(overrideRes.submission.penalty_applied, 0);
+  assert.equal(overrideRes.submission.status, 'in_progress');
+  assert.equal(overrideRes.team.total_score, 14);
+  assert.equal(getParticipantRoundStatus(startedR2, overrideRes.submission), 'Round Running');
+
+  // Live announcement pushed without refresh
+  const ann = localStore.adminCreateAnnouncement('Live Test', 'Round 2 closing soon', 'urgent', true);
+  assert.ok(localStore.getAnnouncements().some((a) => a.id === ann.id));
+
+  // Admin Close Round 2 -> shows Round Closed and rejects answering/submission
+  const closedR2 = localStore.adminCloseRound(2);
+  assert.equal(closedR2.status, 'completed');
+  assert.equal(closedR2.close_reason, 'manual');
+  assert.equal(getParticipantRoundStatus(closedR2, overrideRes.submission), 'Round Closed');
+  assert.throws(
+    () => localStore.saveTeamAnswer(p1.id, 2, p1R2Ws.questions[0].id, 'late edit'),
+    /closed/i
+  );
+
+  // Disable Team 2 -> access revoked immediately and hidden from public leaderboard
+  const disabledP2 = localStore.adminSetTeamDisabled(p2.id, true, 'Policy check');
+  assert.equal(disabledP2.is_disabled, true);
+  assert.equal(localStore.getLeaderboard().some((e) => e.team_name === 'Beta Binary'), false);
+  await assert.rejects(() => localStore.loginTeam(p2.team_id, 'StrongPassword123!'), /disabled/i);
+  assert.throws(() => localStore.getRoundWorkspace(p2.id, 2), /disabled/i);
+
+  // Delete Team 2 -> team profile gone (revoked) while P1 preserved
+  localStore.adminDeleteTeam(p2.id);
+  const lb = localStore.getLeaderboard();
+  assert.equal(lb.length, 1);
+  assert.equal(lb[0].team_name, 'Alpha Exploit');
+
+  // Static audit of Realtime hook, Migration 008, UI status compliance, and zero window.location.reload
+  const rtHook = fs.readFileSync(path.join(ROOT, 'src', 'hooks', 'useRealtimeSync.ts'), 'utf8');
+  const mig008 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '008_realtime_sync_pause_violations.sql'),
+    'utf8'
+  );
+  const teamDash = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'TeamDashboardPage.tsx'), 'utf8');
+  const lbPage = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'PublicLeaderboardPage.tsx'), 'utf8');
+  const authCtx = fs.readFileSync(path.join(ROOT, 'src', 'contexts', 'AuthContext.tsx'), 'utf8');
+
+  assert.doesNotMatch(rtHook + teamDash + lbPage + authCtx, /window\.location\.reload/);
+  assert.match(rtHook, /addEventListener\('online'/);
+  assert.match(rtHook, /removeChannel/);
+  assert.match(rtHook, /BroadcastChannel/);
+  assert.match(mig008, /'rounds'/);
+  assert.match(mig008, /'announcements'/);
+  assert.match(mig008, /'teams'/);
+  assert.match(mig008, /'round_submissions'/);
+  assert.match(mig008, /'tab_violations'/);
+  assert.match(mig008, /'leaderboard_signals'/);
+  assert.match(lbPage, /leaderboard_signals/);
+  assert.match(authCtx, /is_disabled/);
 });

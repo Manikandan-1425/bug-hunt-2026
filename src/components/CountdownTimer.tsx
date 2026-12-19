@@ -1,18 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock, PauseCircle } from 'lucide-react';
+import type { RoundStatus } from '../types/competition';
 
 interface CountdownTimerProps {
   endsAt: string | null;
   startedAt?: string | null;
   durationMinutes?: number;
+  status?: RoundStatus;
+  remainingSeconds?: number | null;
   label?: string;
   onExpire?: () => void;
+}
+
+function formatClock(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return hours > 0
+    ? `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+    : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function CountdownTimer({
   endsAt,
   startedAt,
   durationMinutes,
+  status = 'active',
+  remainingSeconds,
   label = 'Time Remaining',
   onExpire,
 }: CountdownTimerProps) {
@@ -24,6 +39,27 @@ export function CountdownTimer({
   }, [onExpire]);
 
   useEffect(() => {
+    if (status === 'paused') {
+      const frozenSec =
+        typeof remainingSeconds === 'number'
+          ? Math.max(0, remainingSeconds)
+          : durationMinutes
+            ? durationMinutes * 60
+            : 0;
+      setRemainingMs(frozenSec * 1000);
+      return;
+    }
+
+    if (status === 'completed') {
+      setRemainingMs(0);
+      return;
+    }
+
+    if (status === 'upcoming') {
+      setRemainingMs(null);
+      return;
+    }
+
     let targetMs: number | null = null;
     if (endsAt) {
       targetMs = new Date(endsAt).getTime();
@@ -55,7 +91,25 @@ export function CountdownTimer({
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [endsAt, startedAt, durationMinutes]);
+  }, [endsAt, startedAt, durationMinutes, status, remainingSeconds]);
+
+  if (status === 'paused') {
+    const pausedSec =
+      typeof remainingSeconds === 'number'
+        ? remainingSeconds
+        : durationMinutes
+          ? durationMinutes * 60
+          : 0;
+    return (
+      <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg border font-mono text-sm bg-amber-500/15 border-amber-500/45 text-amber-200">
+        <PauseCircle className="w-4 h-4 text-amber-400" />
+        <span className="text-[11px] uppercase tracking-wider text-amber-300/80 hidden sm:inline">
+          {label} (Paused):
+        </span>
+        <span className="font-bold tracking-wider">{formatClock(pausedSec)}</span>
+      </div>
+    );
+  }
 
   if (remainingMs === null) {
     return (
@@ -67,15 +121,8 @@ export function CountdownTimer({
   }
 
   const totalSec = Math.ceil(remainingMs / 1000);
-  const hours = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  const formatted =
-    hours > 0
-      ? `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-      : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-
-  const isCritical = totalSec <= 120;
+  const formatted = formatClock(totalSec);
+  const isCritical = totalSec <= 120 && status === 'active';
 
   return (
     <div

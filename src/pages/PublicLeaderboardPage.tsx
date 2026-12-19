@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Crown, Medal, RefreshCw, Search, Trophy, UserPlus } from 'lucide-react';
+import { Crown, Medal, RefreshCw, Search, Trophy, UserPlus, Wifi, WifiOff } from 'lucide-react';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { competitionService } from '../services/competitionService';
 import type { LeaderboardEntry } from '../types/competition';
 
@@ -25,17 +26,16 @@ export function PublicLeaderboardPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadLeaderboard();
-  }, [loadLeaderboard]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const timer = window.setInterval(() => {
-      void loadLeaderboard();
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [autoRefresh, loadLeaderboard]);
+  const { connectionState } = useRealtimeSync({
+    channelKey: 'public-leaderboard-sync',
+    enabled: autoRefresh,
+    watches: [
+      { table: 'leaderboard_signals' },
+      { table: 'rounds' },
+    ],
+    fallbackIntervalMs: 15000,
+    onSync: loadLeaderboard,
+  });
 
   const filtered = entries.filter((e) => {
     const q = query.trim().toLowerCase();
@@ -66,6 +66,28 @@ export function PublicLeaderboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono border ${
+              connectionState === 'connected'
+                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                : connectionState === 'offline'
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                  : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+            }`}
+          >
+            {connectionState === 'offline' ? (
+              <WifiOff className="w-3.5 h-3.5" />
+            ) : (
+              <Wifi className="w-3.5 h-3.5" />
+            )}
+            {connectionState === 'connected'
+              ? 'Live Realtime'
+              : connectionState === 'offline'
+                ? 'Offline'
+                : connectionState === 'local'
+                  ? 'Local Sync'
+                  : 'Connecting...'}
+          </span>
           <button
             type="button"
             onClick={() => setAutoRefresh((prev) => !prev)}
@@ -75,7 +97,7 @@ export function PublicLeaderboardPage() {
                 : 'bg-slate-900 text-slate-400 border-slate-700'
             }`}
           >
-            Auto-Refresh: {autoRefresh ? 'ON (15s)' : 'OFF'}
+            Live Sync: {autoRefresh ? 'ON' : 'PAUSED'}
           </button>
           <button
             type="button"

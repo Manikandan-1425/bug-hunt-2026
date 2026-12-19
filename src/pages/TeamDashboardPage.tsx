@@ -1,26 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Bell,
+  Check,
   CheckCircle2,
   Copy,
-  Check,
   Lock,
+  PauseCircle,
   Play,
   RefreshCw,
   Terminal,
   Trophy,
   Users,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
+import { getParticipantRoundStatus, isRoundServerOpen } from '../lib/roundStatus';
 import { competitionService } from '../services/competitionService';
 import type {
   Announcement,
   Round,
   RoundSubmission,
   SubmitRoundResult,
+  TabViolation,
 } from '../types/competition';
 import { CountdownTimer } from '../components/CountdownTimer';
 import { RoundArena } from '../components/RoundArena';
@@ -30,6 +36,7 @@ export function TeamDashboardPage() {
   const [rounds, setRounds] = useState<Round[]>([]);
   const [submissions, setSubmissions] = useState<RoundSubmission[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [violations, setViolations] = useState<TabViolation[]>([]);
   const [activeArenaRound, setActiveArenaRound] = useState<1 | 2 | null>(null);
   const [lastSubmitBanner, setLastSubmitBanner] = useState<SubmitRoundResult | null>(null);
   const [copiedId, setCopiedId] = useState(false);
@@ -38,55 +45,44 @@ export function TeamDashboardPage() {
   const loadDashboardData = useCallback(async () => {
     if (!team) return;
     try {
-      const [r, s, a] = await Promise.all([
+      const [r, s, a, v] = await Promise.all([
         competitionService.getRounds(),
         competitionService.getTeamSubmissions(team.id),
         competitionService.getAnnouncements(),
+        competitionService.getTeamViolations(team.id),
       ]);
       setRounds(r);
       setSubmissions(s);
       setAnnouncements(a);
+      setViolations(v);
+      await refreshSession();
     } finally {
       setLoading(false);
     }
-  }, [team]);
+  }, [team, refreshSession]);
 
-  useEffect(() => {
-    void loadDashboardData();
-
-    const timer = window.setInterval(() => {
-      void loadDashboardData();
-    }, 10000);
-
-    if (!isSupabaseConfigured || !supabase) {
-      return () => window.clearInterval(timer);
-    }
-
-    const channel = supabase
-      .channel('team-rounds-sync')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'rounds' },
-        () => {
-          void loadDashboardData();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      window.clearInterval(timer);
-      void supabase?.removeChannel(channel);
-    };
-  }, [loadDashboardData]);
+  const { connectionState } = useRealtimeSync({
+    channelKey: `team-dashboard-${team?.id ?? 'anon'}`,
+    enabled: Boolean(team),
+    watches: team
+      ? [
+          { table: 'rounds' },
+          { table: 'announcements' },
+          { table: 'teams', filter: `id=eq.${team.id}` },
+          { table: 'round_submissions', filter: `team_uuid=eq.${team.id}` },
+          { table: 'tab_violations', filter: `team_uuid=eq.${team.id}` },
+        ]
+      : [{ table: 'rounds' }, { table: 'announcements' }],
+    fallbackIntervalMs: 10000,
+    onSync: loadDashboardData,
+  });
 
   if (!team) return null;
 
-  const isRoundOpen = (r: Round) =>
-    r.status === 'active' && (!r.ends_at || new Date(r.ends_at).getTime() > Date.now());
-
-  const activeRound = rounds.find(isRoundOpen);
-  const activeSubmission = activeRound
-    ? submissions.find((s) => s.round_id === activeRound.id)
+  const displayedRound =
+    rounds.find((r) => isRoundServerOpen(r)) ?? rounds.find((r) => r.status === 'paused');
+  const activeSubmission = displayedRound
+    ? submissions.find((s) => s.round_id === displayedRound.id)
     : undefined;
 
   const handleRoundExpired = () => {
@@ -127,27 +123,51 @@ export function TeamDashboardPage() {
                 {copiedId ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
               </button>
             </span>
-            <span className="text-xs font-mono text-slate-400">{team.college_name}</span>
+              <span className="text-xs font-mono text-slate-400">{team.college_name}</span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border ${
+                  connectionState === 'connected'
+                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                    : connectionState === 'offline'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                }`}
+              >
+                {connectionState === 'offline' ? (
+                  <WifiOff className="w-3 h-3" />
+                ) : (
+                  <Wifi className="w-3 h-3" />
+                )}
+                {connectionState === 'connected'
+                  ? 'Live Sync'
+                  : connectionState === 'offline'
+                    ? 'Offline — Reconnecting'
+                    : connectionState === 'local'
+                      ? 'Local Sync'
+                      : 'Syncing...'}
+              </span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+              {team.team_name}
+            </h1>
+            <p className="text-xs text-slate-400">
+              Team Leader: <span className="text-slate-200">{team.leader_name}</span> (
+              {team.leader_email})
+            </p>
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            {team.team_name}
-          </h1>
-          <p className="text-xs text-slate-400">
-            Team Leader: <span className="text-slate-200">{team.leader_name}</span> (
-            {team.leader_email})
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-4">
-          {activeRound && (
-            <CountdownTimer
-              endsAt={activeRound.ends_at}
-              startedAt={activeSubmission?.started_at}
-              durationMinutes={activeRound.duration_minutes}
-              label={`R${activeRound.id} Timer`}
-              onExpire={handleRoundExpired}
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-4">
+            {displayedRound && (
+              <CountdownTimer
+                endsAt={displayedRound.ends_at}
+                startedAt={activeSubmission?.started_at}
+                durationMinutes={displayedRound.duration_minutes}
+                status={displayedRound.status}
+                remainingSeconds={displayedRound.remaining_seconds}
+                label={`R${displayedRound.id} Timer`}
+                onExpire={handleRoundExpired}
+              />
+            )}
 
           <div className="rounded-xl bg-[#040814] border border-cyan-500/30 px-5 py-3 text-right">
             <p className="font-mono text-[10px] uppercase tracking-widest text-slate-400">
@@ -196,12 +216,35 @@ export function TeamDashboardPage() {
         </div>
       )}
 
+      {(team.violation_penalty ?? 0) > 0 || submissions.some((s) => (s.violation_count ?? 0) > 0) ? (
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs sm:text-sm text-amber-100">
+            <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0" />
+            <span>
+              <strong>Proctoring Monitor:</strong>{' '}
+              {violations.length > 0
+                ? `${violations.length} tab-switch event(s) logged.`
+                : 'Tab-switching activity logged.'}{' '}
+              {(team.violation_penalty ?? 0) > 0 && (
+                <span className="text-rose-300 font-mono font-bold">
+                  (-{team.violation_penalty} marks penalty applied)
+                </span>
+              )}
+            </span>
+          </div>
+          <span className="text-xs font-mono text-amber-200">
+            Synced automatically with Admin Console
+          </span>
+        </div>
+      ) : null}
+
       {/* Active Challenge Workspace */}
       {activeArenaRound !== null && (
         <RoundArena
           teamUuid={team.id}
           roundId={activeArenaRound}
           liveRound={rounds.find((r) => r.id === activeArenaRound)}
+          liveSubmission={submissions.find((s) => s.round_id === activeArenaRound) ?? null}
           onClose={() => setActiveArenaRound(null)}
           onSubmitted={handleRoundSubmitted}
           onRoundStateChange={loadDashboardData}
@@ -219,6 +262,7 @@ export function TeamDashboardPage() {
             <span className="text-xs font-mono text-slate-400">
               R1: {team.round1_score}/40 • R2: {team.round2_score}/100 • All teams qualify for Round 2
               {team.manual_adjustment !== 0 && ` • Adj: ${team.manual_adjustment > 0 ? '+' : ''}${team.manual_adjustment}`}
+              {(team.violation_penalty ?? 0) > 0 && ` • Penalty: -${team.violation_penalty}`}
             </span>
           </div>
 
@@ -230,17 +274,30 @@ export function TeamDashboardPage() {
             <div className="grid sm:grid-cols-2 gap-5">
               {rounds.map((round) => {
                 const sub = submissions.find((s) => s.round_id === round.id);
-                const isSubmitted = sub?.status === 'submitted';
-                const isActive = isRoundOpen(round);
-                const effectiveStatus =
-                  round.status === 'active' && !isActive ? 'completed' : round.status;
+                const statusLabel = getParticipantRoundStatus(round, sub);
+                const isSubmitted = statusLabel === 'Attempt Submitted';
+                const isLocked = statusLabel === 'Attempt Locked';
+                const isPaused = statusLabel === 'Round Paused';
+                const canEnter =
+                  statusLabel === 'Round Open' || statusLabel === 'Round Running';
                 const roundScore = round.id === 1 ? team.round1_score : team.round2_score;
+
+                const badgeClasses =
+                  statusLabel === 'Attempt Submitted'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    : statusLabel === 'Attempt Locked' || statusLabel === 'Round Closed'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : statusLabel === 'Round Paused'
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                        : canEnter
+                          ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
+                          : 'bg-slate-800 text-slate-400 border-slate-700';
 
                 return (
                   <div
                     key={round.id}
                     className={`rounded-2xl p-6 flex flex-col justify-between gap-5 ${
-                      isActive ? 'cyber-card-glow' : 'cyber-card'
+                      canEnter ? 'cyber-card-glow' : 'cyber-card'
                     }`}
                   >
                     <div className="space-y-3">
@@ -249,15 +306,9 @@ export function TeamDashboardPage() {
                           Round 0{round.id}
                         </span>
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase border ${
-                            isSubmitted
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                              : isActive
-                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
-                                : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border ${badgeClasses}`}
                         >
-                          {isSubmitted ? 'Submitted' : effectiveStatus === 'completed' ? 'Closed' : effectiveStatus}
+                          {statusLabel}
                         </span>
                       </div>
 
@@ -269,6 +320,13 @@ export function TeamDashboardPage() {
                       </div>
 
                       <p className="text-xs text-slate-400 leading-relaxed">{round.description}</p>
+
+                      {sub && (sub.violation_count ?? 0) > 0 && (
+                        <p className="text-[11px] font-mono text-amber-300">
+                          Tab Violations: {sub.violation_count}/3
+                          {(sub.penalty_applied ?? 0) > 0 && ` (-${sub.penalty_applied} marks)`}
+                        </p>
+                      )}
 
                       <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-center font-mono text-xs">
                         <div>
@@ -286,14 +344,16 @@ export function TeamDashboardPage() {
                       </div>
                     </div>
 
-                    {isActive && !isSubmitted ? (
+                    {canEnter ? (
                       <button
                         type="button"
                         onClick={() => setActiveArenaRound(round.id)}
                         className="w-full neon-btn py-2.5 rounded-xl text-sm font-semibold text-slate-950 inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <Play className="w-4 h-4" />
-                        {sub ? 'Resume Round' : 'Enter Round Arena'}
+                        {statusLabel === 'Round Running'
+                          ? `Resume Round ${round.id}`
+                          : `Enter Round ${round.id}`}
                       </button>
                     ) : isSubmitted ? (
                       <button
@@ -304,15 +364,28 @@ export function TeamDashboardPage() {
                         <Award className="w-4 h-4" />
                         View Submitted Answers
                       </button>
-                    ) : (
-                      <div className="w-full py-2.5 rounded-xl text-xs font-mono text-slate-400 bg-slate-900/80 border border-slate-800 inline-flex items-center justify-center gap-2">
+                    ) : isLocked ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full py-2.5 rounded-xl text-xs font-mono text-rose-300 bg-rose-500/10 border border-rose-500/35 inline-flex items-center justify-center gap-2 cursor-not-allowed"
+                      >
                         <Lock className="w-3.5 h-3.5" />
-                        {effectiveStatus === 'paused'
-                          ? 'Paused by Admin'
-                          : effectiveStatus === 'completed'
-                            ? 'Round Closed'
-                            : 'Waiting for Admin Start'}
-                      </div>
+                        Attempt Locked
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full py-2.5 rounded-xl text-xs font-mono text-slate-400 bg-slate-900/80 border border-slate-800 inline-flex items-center justify-center gap-2 cursor-not-allowed"
+                      >
+                        {isPaused ? (
+                          <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5" />
+                        )}
+                        {statusLabel}
+                      </button>
                     )}
                   </div>
                 );

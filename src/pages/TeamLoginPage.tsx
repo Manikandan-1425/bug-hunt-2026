@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { competitionService } from '../services/competitionService';
 
 export function TeamLoginPage() {
-  const { team, setTeam } = useAuth();
+  const { team, setTeam, revokedMessage, clearRevokedMessage } = useAuth();
   const navigate = useNavigate();
   const [teamId, setTeamId] = useState('');
   const [password, setPassword] = useState('');
@@ -19,6 +19,7 @@ export function TeamLoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearRevokedMessage();
     setSubmitting(true);
     try {
       const loggedIn = await competitionService.loginTeam(teamId, password);
@@ -30,6 +31,8 @@ export function TeamLoginPage() {
       setSubmitting(false);
     }
   };
+
+  const displayError = error ?? revokedMessage;
 
   return (
     <div className="max-w-md mx-auto px-4 sm:px-6 py-16">
@@ -44,9 +47,9 @@ export function TeamLoginPage() {
           </p>
         </div>
 
-        {error && (
+        {displayError && (
           <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-sm text-rose-200">
-            {error}
+            {displayError}
           </div>
         )}
 

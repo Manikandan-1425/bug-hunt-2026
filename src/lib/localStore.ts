@@ -1,13 +1,17 @@
 import type {
+  AdminEndRoundResult,
+  AdminOverrideViolationResult,
   Announcement,
   LeaderboardEntry,
   QuestionAdmin,
   QuestionPublic,
+  RecordViolationResult,
   RegistrationPayload,
   Round,
   RoundSubmission,
   RoundWorkspace,
   SubmitRoundResult,
+  TabViolation,
   Team,
 } from '../types/competition';
 import { normalizeOutputAnswer } from './answerNormalization';
@@ -34,6 +38,7 @@ interface LocalState {
   submissions: RoundSubmission[];
   answers: LocalAnswerRecord[];
   announcements: Announcement[];
+  violations?: TabViolation[];
 }
 
 const DEFAULT_ROUNDS: Round[] = [
@@ -715,13 +720,113 @@ function loadState(): LocalState {
     submissions: [],
     answers: [],
     announcements: DEFAULT_ANNOUNCEMENTS,
+    violations: [],
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
   return initial;
 }
 
+function broadcastLocalSync() {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel('bughunt2026_sync');
+      bc.postMessage({ type: 'local_sync', at: Date.now() });
+      bc.close();
+    }
+  } catch {
+    // ignore BroadcastChannel failures in restricted environments
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bughunt2026_sync'));
+    }
+  } catch {
+    // ignore in Node test runner
+  }
+}
+
 function saveState(state: LocalState) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  broadcastLocalSync();
+}
+
+function syncTeamScoresInternal(state: LocalState, team: LocalTeamRecord) {
+  const penalty = state.submissions
+    .filter((s) => s.team_uuid === team.id)
+    .reduce((acc, s) => acc + (s.penalty_applied ?? 0), 0);
+  team.violation_penalty = Math.min(140, Math.max(0, penalty));
+  team.total_score = Math.min(
+    140,
+    Math.max(
+      0,
+      team.round1_score + team.round2_score + team.manual_adjustment - team.violation_penalty
+    )
+  );
+}
+
+function gradeSubmissionInternal(
+  state: LocalState,
+  team: LocalTeamRecord,
+  round: Round,
+  nowIso: string,
+  lockReason?: string
+): { score: number; submission: RoundSubmission } {
+  const roundId = round.id;
+  let sub = state.submissions.find((s) => s.team_uuid === team.id && s.round_id === roundId);
+  const questions = state.questions.filter((q) => q.round_id === roundId);
+  let rawScore = 0;
+  for (const q of questions) {
+    const saved = state.answers.find(
+      (a) => a.team_uuid === team.id && a.question_id === q.id
+    );
+    const userVal =
+      q.question_type === 'text'
+        ? normalizeOutputAnswer(saved?.answer_text ?? '')
+        : (saved?.answer_text ?? '').trim();
+    const expected =
+      q.question_type === 'text'
+        ? normalizeOutputAnswer(q.correct_answer)
+        : q.correct_answer.trim();
+    const isCorrect =
+      userVal.length > 0 &&
+      (q.case_sensitive
+        ? userVal === expected
+        : userVal.toLowerCase() === expected.toLowerCase());
+    if (isCorrect) rawScore += q.points;
+  }
+
+  const otherScore = roundId === 1 ? team.round2_score : team.round1_score;
+  const cappedScore = Math.min(round.max_score, rawScore, Math.max(0, 140 - otherScore));
+  if (roundId === 1) team.round1_score = cappedScore;
+  else team.round2_score = cappedScore;
+  syncTeamScoresInternal(state, team);
+
+  if (!sub) {
+    sub = {
+      id: crypto.randomUUID(),
+      team_uuid: team.id,
+      round_id: roundId,
+      started_at: nowIso,
+      submitted_at: nowIso,
+      status: 'submitted',
+      score: cappedScore,
+      violation_count: 0,
+      penalty_applied: 0,
+      is_locked: Boolean(lockReason),
+      locked_reason: lockReason ?? null,
+    };
+    state.submissions.push(sub);
+  } else {
+    sub.status = 'submitted';
+    sub.submitted_at = sub.submitted_at ?? nowIso;
+    sub.score = cappedScore;
+    if (lockReason) {
+      sub.is_locked = true;
+      sub.locked_reason = sub.locked_reason ?? lockReason;
+    }
+  }
+
+  return { score: cappedScore, submission: sub };
 }
 
 async function hashPassword(password: string): Promise<string> {
@@ -761,6 +866,7 @@ export const localStore = {
   syncExpiredRounds(): boolean {
     const state = loadState();
     const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     let changed = false;
     for (const round of state.rounds) {
       if (
@@ -771,7 +877,26 @@ export const localStore = {
         round.status = 'completed';
         round.closed_at = round.closed_at ?? round.ends_at;
         round.close_reason = round.close_reason ?? 'expired';
+        round.remaining_seconds = 0;
+        round.paused_at = null;
         changed = true;
+      }
+
+      if (
+        round.status === 'completed' &&
+        round.close_reason === 'expired' &&
+        round.ends_at &&
+        new Date(round.ends_at).getTime() + 5000 <= nowMs
+      ) {
+        for (const sub of state.submissions) {
+          if (sub.round_id === round.id && sub.status === 'in_progress') {
+            const team = state.teams.find((t) => t.id === sub.team_uuid);
+            if (team) {
+              gradeSubmissionInternal(state, team, round, nowIso);
+              changed = true;
+            }
+          }
+        }
       }
     }
     if (changed) {
@@ -794,10 +919,12 @@ export const localStore = {
 
   getLeaderboard(): LeaderboardEntry[] {
     const state = loadState();
-    const sorted = [...state.teams].sort((a, b) => {
-      if (b.total_score !== a.total_score) return b.total_score - a.total_score;
-      return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-    });
+    const sorted = [...state.teams]
+      .filter((t) => !t.is_disabled)
+      .sort((a, b) => {
+        if (b.total_score !== a.total_score) return b.total_score - a.total_score;
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      });
     return sorted.map((t, index) => {
       const subs = state.submissions
         .filter((s) => s.team_uuid === t.id && s.status === 'submitted' && s.submitted_at)
@@ -847,6 +974,10 @@ export const localStore = {
       round2_score: 0,
       manual_adjustment: 0,
       adjustment_note: '',
+      violation_penalty: 0,
+      is_disabled: false,
+      disabled_at: null,
+      disabled_reason: '',
       total_score: 0,
       created_at: new Date().toISOString(),
       password_hash,
@@ -868,6 +999,9 @@ export const localStore = {
     if (hash !== team.password_hash) {
       throw new Error('Invalid Team ID or password.');
     }
+    if (team.is_disabled) {
+      throw new Error('Team access has been disabled by the administrator.');
+    }
     localStorage.setItem(SESSION_KEY, team.id);
     return stripPrivateTeamFields(team);
   },
@@ -877,7 +1011,8 @@ export const localStore = {
     if (!id) return null;
     const state = loadState();
     const found = state.teams.find((t) => t.id === id);
-    return found ? stripPrivateTeamFields(found) : null;
+    if (!found) return null;
+    return stripPrivateTeamFields(found);
   },
 
   logoutTeam() {
@@ -888,9 +1023,20 @@ export const localStore = {
     return loadState().submissions.filter((s) => s.team_uuid === teamUuid);
   },
 
+  getTeamViolations(teamUuid: string): TabViolation[] {
+    return [...(loadState().violations ?? [])]
+      .filter((v) => v.team_uuid === teamUuid)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  },
+
   getRoundWorkspace(teamUuid: string, roundId: 1 | 2): RoundWorkspace {
     this.syncExpiredRounds();
     const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    if (!team) throw new Error('Team profile not found.');
+    if (team.is_disabled) {
+      throw new Error('Team access has been disabled by the administrator.');
+    }
     const round = state.rounds.find((r) => r.id === roundId);
     if (!round) throw new Error(`Round ${roundId} not found.`);
 
@@ -906,12 +1052,18 @@ export const localStore = {
         submitted_at: null,
         status: 'in_progress',
         score: 0,
+        violation_count: 0,
+        penalty_applied: 0,
+        is_locked: false,
+        locked_reason: null,
       };
       state.submissions.push(submission);
       saveState(state);
     }
 
-    if (!(round.status === 'active' || submission?.status === 'submitted')) {
+    const isUnlockedActive = round.status === 'active' && !submission?.is_locked;
+    const isPausedAttempt = round.status === 'paused' && Boolean(submission);
+    if (!(isUnlockedActive || isPausedAttempt || submission?.status === 'submitted')) {
       return { round, submission, questions: [], answers: {} };
     }
 
@@ -933,8 +1085,17 @@ export const localStore = {
   saveTeamAnswer(teamUuid: string, roundId: 1 | 2, questionId: string, answerText: string): string {
     this.syncExpiredRounds();
     const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    if (!team) throw new Error('Team profile not found.');
+    if (team.is_disabled) {
+      throw new Error('Team access has been disabled by the administrator.');
+    }
     const round = state.rounds.find((r) => r.id === roundId);
-    if (!round || round.status !== 'active' || round.close_reason === 'manual') {
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    if (round.status === 'paused') {
+      throw new Error(`Round ${roundId} is paused by the administrator.`);
+    }
+    if (round.status !== 'active' || round.close_reason === 'manual' || round.close_reason === 'ended') {
       throw new Error(`Round ${roundId} is closed and no longer accepting answers.`);
     }
     if (round.ends_at && Date.now() > new Date(round.ends_at).getTime() + 2000) {
@@ -943,6 +1104,9 @@ export const localStore = {
     const existingSub = state.submissions.find(
       (s) => s.team_uuid === teamUuid && s.round_id === roundId
     );
+    if (existingSub?.is_locked) {
+      throw new Error('Attempt is locked due to policy violations.');
+    }
     if (existingSub?.status === 'submitted') {
       throw new Error(`Round ${roundId} has already been submitted.`);
     }
@@ -972,16 +1136,27 @@ export const localStore = {
     const team = state.teams.find((t) => t.id === teamUuid);
     const round = state.rounds.find((r) => r.id === roundId);
     if (!team || !round) throw new Error('Team or round not found.');
+    if (team.is_disabled) {
+      throw new Error('Team access has been disabled by the administrator.');
+    }
 
-    let sub = state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId);
-    if (sub?.status === 'submitted') {
+    const existingSub = state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId);
+    if (existingSub?.status === 'submitted') {
       return {
         round_id: roundId,
-        score: sub.score,
+        score: existingSub.score,
         total_score: team.total_score,
-        submitted_at: sub.submitted_at!,
+        submitted_at: existingSub.submitted_at!,
         already_submitted: true,
       };
+    }
+
+    if (existingSub?.is_locked) {
+      throw new Error('Attempt is locked.');
+    }
+
+    if (round.status === 'paused') {
+      throw new Error(`Round ${roundId} is paused. Wait for the administrator to resume.`);
     }
 
     if (round.close_reason === 'manual') {
@@ -1001,62 +1176,308 @@ export const localStore = {
       throw new Error(`Round ${roundId} has ended and submissions are closed.`);
     }
 
-    const questions = state.questions.filter((q) => q.round_id === roundId);
-    let rawScore = 0;
-    for (const q of questions) {
-      const saved = state.answers.find(
-        (a) => a.team_uuid === teamUuid && a.question_id === q.id
-      );
-      const userVal =
-        q.question_type === 'text'
-          ? normalizeOutputAnswer(saved?.answer_text ?? '')
-          : (saved?.answer_text ?? '').trim();
-      const expected =
-        q.question_type === 'text'
-          ? normalizeOutputAnswer(q.correct_answer)
-          : q.correct_answer.trim();
-      const isCorrect =
-        userVal.length > 0 &&
-        (q.case_sensitive
-          ? userVal === expected
-          : userVal.toLowerCase() === expected.toLowerCase());
-      if (isCorrect) rawScore += q.points;
+    const now = new Date().toISOString();
+    const { score } = gradeSubmissionInternal(state, team, round, now);
+    saveState(state);
+    return {
+      round_id: roundId,
+      score,
+      total_score: team.total_score,
+      submitted_at: now,
+      already_submitted: false,
+    };
+  },
+
+  recordTabViolation(
+    teamUuid: string,
+    roundId: 1 | 2,
+    reason = 'Tab switch / window focus loss'
+  ): RecordViolationResult {
+    this.syncExpiredRounds();
+    const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!team || !round || round.status !== 'active' || team.is_disabled) {
+      return { recorded: false, reason: 'Round is not currently running.' };
     }
 
-    const otherScore = roundId === 1 ? team.round2_score : team.round1_score;
-    const cappedScore = Math.min(round.max_score, rawScore, Math.max(0, 140 - otherScore));
-    if (roundId === 1) team.round1_score = cappedScore;
-    else team.round2_score = cappedScore;
-    team.total_score = Math.min(
-      140,
-      Math.max(0, team.round1_score + team.round2_score + team.manual_adjustment)
-    );
-
-    const now = new Date().toISOString();
+    let sub = state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId);
+    const nowIso = new Date().toISOString();
     if (!sub) {
       sub = {
         id: crypto.randomUUID(),
         team_uuid: teamUuid,
         round_id: roundId,
-        started_at: now,
-        submitted_at: now,
-        status: 'submitted',
-        score: cappedScore,
+        started_at: nowIso,
+        submitted_at: null,
+        status: 'in_progress',
+        score: 0,
+        violation_count: 0,
+        penalty_applied: 0,
+        is_locked: false,
+        locked_reason: null,
       };
       state.submissions.push(sub);
+    }
+
+    if (sub.is_locked || sub.status === 'submitted') {
+      return {
+        recorded: false,
+        violation_count: sub.violation_count ?? 0,
+        penalty_applied: sub.penalty_applied ?? 0,
+        penalty_added: 0,
+        is_locked: Boolean(sub.is_locked),
+        locked_reason: sub.locked_reason ?? null,
+        total_score: team.total_score,
+      };
+    }
+
+    const nextCount = (sub.violation_count ?? 0) + 1;
+    let penaltyAdded = 0;
+    let nextPenalty = sub.penalty_applied ?? 0;
+    let lockNow = false;
+    let lockedReason = sub.locked_reason ?? null;
+
+    if (nextCount === 2 && nextPenalty === 0) {
+      penaltyAdded = 5;
+      nextPenalty = 5;
+    } else if (nextCount >= 3) {
+      if (nextPenalty === 0) {
+        penaltyAdded = 5;
+        nextPenalty = 5;
+      }
+      lockNow = true;
+      lockedReason = 'Attempt locked after 3 tab-switching violations';
+    }
+
+    sub.violation_count = nextCount;
+    sub.penalty_applied = nextPenalty;
+    sub.last_violation_at = nowIso;
+
+    state.violations = state.violations ?? [];
+    state.violations.unshift({
+      id: crypto.randomUUID(),
+      team_uuid: teamUuid,
+      round_id: roundId,
+      violation_number: nextCount,
+      penalty_marks: penaltyAdded,
+      reason,
+      created_at: nowIso,
+    });
+
+    if (lockNow) {
+      gradeSubmissionInternal(state, team, round, nowIso, lockedReason ?? undefined);
     } else {
-      sub.status = 'submitted';
-      sub.submitted_at = now;
-      sub.score = cappedScore;
+      syncTeamScoresInternal(state, team);
     }
 
     saveState(state);
     return {
-      round_id: roundId,
-      score: cappedScore,
+      recorded: true,
+      violation_count: sub.violation_count,
+      penalty_applied: sub.penalty_applied,
+      penalty_added: penaltyAdded,
+      is_locked: Boolean(sub.is_locked),
+      locked_reason: sub.locked_reason ?? null,
       total_score: team.total_score,
-      submitted_at: now,
-      already_submitted: false,
     };
+  },
+
+  // ---------------- LOCAL ADMIN HELPERS (USED BY MULTI-SESSION TESTS & PREVIEW) ----------------
+  adminStartRound(roundId: 1 | 2, durationMinutes?: number): Round {
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    const now = Date.now();
+    const effectiveDur = durationMinutes && durationMinutes >= 1 ? durationMinutes : round.duration_minutes;
+    round.status = 'active';
+    round.duration_minutes = effectiveDur;
+    round.starts_at = new Date(now).toISOString();
+    round.ends_at = new Date(now + effectiveDur * 60 * 1000).toISOString();
+    round.paused_at = null;
+    round.remaining_seconds = effectiveDur * 60;
+    round.closed_at = null;
+    round.close_reason = null;
+    saveState(state);
+    return round;
+  },
+
+  adminPauseRound(roundId: 1 | 2): Round {
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    if (round.status !== 'active') return round;
+    const now = Date.now();
+    const rem = round.ends_at
+      ? Math.max(0, Math.ceil((new Date(round.ends_at).getTime() - now) / 1000))
+      : round.remaining_seconds ?? round.duration_minutes * 60;
+    if (rem <= 0) {
+      round.status = 'completed';
+      round.closed_at = new Date(now).toISOString();
+      round.close_reason = 'expired';
+      round.remaining_seconds = 0;
+      round.paused_at = null;
+    } else {
+      round.status = 'paused';
+      round.paused_at = new Date(now).toISOString();
+      round.remaining_seconds = rem;
+      round.ends_at = null;
+      round.closed_at = null;
+      round.close_reason = null;
+    }
+    saveState(state);
+    return round;
+  },
+
+  adminResumeRound(roundId: 1 | 2): Round {
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    if (round.status !== 'paused') return round;
+    const now = Date.now();
+    const rem = Math.max(1, round.remaining_seconds ?? round.duration_minutes * 60);
+    round.status = 'active';
+    round.paused_at = null;
+    round.starts_at = round.starts_at ?? new Date(now).toISOString();
+    round.ends_at = new Date(now + rem * 1000).toISOString();
+    round.remaining_seconds = rem;
+    round.closed_at = null;
+    round.close_reason = null;
+    saveState(state);
+    return round;
+  },
+
+  adminCloseRound(roundId: 1 | 2): Round {
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    const nowIso = new Date().toISOString();
+    round.status = 'completed';
+    round.closed_at = nowIso;
+    round.ends_at = nowIso;
+    round.paused_at = null;
+    round.remaining_seconds = 0;
+    round.close_reason = 'manual';
+    saveState(state);
+    return round;
+  },
+
+  adminEndRound(roundId: 1 | 2): AdminEndRoundResult {
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    const nowIso = new Date().toISOString();
+    round.status = 'completed';
+    round.closed_at = nowIso;
+    round.ends_at = nowIso;
+    round.paused_at = null;
+    round.remaining_seconds = 0;
+    round.close_reason = 'ended';
+
+    let autoSubmitted = 0;
+    for (const ans of state.answers) {
+      if (
+        ans.round_id === roundId &&
+        !state.submissions.some((s) => s.team_uuid === ans.team_uuid && s.round_id === roundId)
+      ) {
+        state.submissions.push({
+          id: crypto.randomUUID(),
+          team_uuid: ans.team_uuid,
+          round_id: roundId,
+          started_at: nowIso,
+          submitted_at: null,
+          status: 'in_progress',
+          score: 0,
+        });
+      }
+    }
+
+    for (const sub of state.submissions) {
+      if (sub.round_id === roundId && sub.status === 'in_progress') {
+        const team = state.teams.find((t) => t.id === sub.team_uuid);
+        if (team) {
+          gradeSubmissionInternal(state, team, round, nowIso, 'Round ended by administrator');
+          autoSubmitted += 1;
+        }
+      }
+    }
+
+    saveState(state);
+    return { round, auto_submitted: autoSubmitted };
+  },
+
+  adminSetTeamDisabled(teamUuid: string, disabled: boolean, reason = ''): Team {
+    const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    if (!team) throw new Error('Team not found.');
+    team.is_disabled = disabled;
+    team.disabled_at = disabled ? new Date().toISOString() : null;
+    team.disabled_reason = disabled ? reason || 'Disabled by administrator' : '';
+    saveState(state);
+    return stripPrivateTeamFields(team);
+  },
+
+  adminDeleteTeam(teamUuid: string): void {
+    const state = loadState();
+    state.teams = state.teams.filter((t) => t.id !== teamUuid);
+    state.submissions = state.submissions.filter((s) => s.team_uuid !== teamUuid);
+    state.answers = state.answers.filter((a) => a.team_uuid !== teamUuid);
+    state.violations = (state.violations ?? []).filter((v) => v.team_uuid !== teamUuid);
+    saveState(state);
+  },
+
+  adminOverrideViolation(
+    teamUuid: string,
+    roundId: 1 | 2,
+    violationCount = 0,
+    waivePenalty = true,
+    unlock = true,
+    note = ''
+  ): AdminOverrideViolationResult {
+    const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    const round = state.rounds.find((r) => r.id === roundId);
+    const sub = state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId);
+    if (!team || !round || !sub) {
+      throw new Error(`No attempt record found for team in Round ${roundId}.`);
+    }
+
+    sub.violation_count = Math.max(0, violationCount);
+    if (waivePenalty) sub.penalty_applied = 0;
+    if (unlock) {
+      const wasLocked = Boolean(sub.is_locked);
+      sub.is_locked = false;
+      sub.locked_reason = null;
+      if (wasLocked && (round.status === 'active' || round.status === 'paused')) {
+        sub.status = 'in_progress';
+        sub.submitted_at = null;
+      }
+    }
+    syncTeamScoresInternal(state, team);
+    if (note.trim()) {
+      team.adjustment_note = note.trim();
+    }
+    saveState(state);
+    return { submission: sub, team: stripPrivateTeamFields(team) };
+  },
+
+  adminCreateAnnouncement(
+    title: string,
+    body: string,
+    priority: Announcement['priority'],
+    pinned: boolean
+  ): Announcement {
+    const state = loadState();
+    const created: Announcement = {
+      id: crypto.randomUUID(),
+      title,
+      body,
+      priority,
+      pinned,
+      created_at: new Date().toISOString(),
+    };
+    state.announcements.unshift(created);
+    saveState(state);
+    return created;
   },
 };

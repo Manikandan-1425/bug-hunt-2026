@@ -300,6 +300,20 @@ Deno.serve(async (req: Request, info: Deno.ServeHandlerInfo) => {
       return jsonResponse({ error: GENERIC_AUTH_ERROR }, 401);
     }
 
+    // Check whether the team has been disabled by an administrator (safe even prior to migration 008)
+    const { data: statusRow } = await serviceClient
+      .from('teams')
+      .select('is_disabled, disabled_reason')
+      .eq('id', teamRecord.id)
+      .maybeSingle();
+
+    if (statusRow && (statusRow as { is_disabled?: boolean }).is_disabled === true) {
+      return jsonResponse(
+        { error: 'Team access has been disabled by the administrator.' },
+        403
+      );
+    }
+
     // Best-effort counter cleanup; do not leak DB internals if cleanup fails
     const { error: clearError } = await serviceClient.rpc('complete_team_login_attempt', {
       p_ip_key: ipKey,
