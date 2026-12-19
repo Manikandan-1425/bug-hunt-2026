@@ -25,10 +25,19 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     })
   : null;
 
+if (typeof window !== 'undefined') {
+  try {
+    window.localStorage.removeItem('bughunt2026_admin_auth');
+  } catch {
+    // ignore storage access errors
+  }
+}
+
 export const adminSupabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!, {
       auth: {
         storageKey: 'bughunt2026_admin_auth',
+        storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: false,

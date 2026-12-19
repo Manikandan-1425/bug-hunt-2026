@@ -1,21 +1,17 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Lock, Shield, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { competitionService } from '../services/competitionService';
 
 export function AdminLoginPage() {
-  const { admin, setAdmin, setTeam } = useAuth();
+  const { setAdmin } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (admin) {
-    return <Navigate to="/admin" replace />;
-  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,7 +19,6 @@ export function AdminLoginPage() {
     setSubmitting(true);
     try {
       const adminUser = await competitionService.loginAdmin(email, password);
-      setTeam(null);
       setAdmin(adminUser);
       navigate('/admin');
     } catch (err) {

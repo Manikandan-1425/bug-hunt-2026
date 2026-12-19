@@ -1207,8 +1207,12 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registra
   assert.equal(formatParticipantRoundBadge('Attempt Locked'), 'Attempt Locked');
 
   const adminPageSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminDashboardPage.tsx'), 'utf8');
+  const adminLoginSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminLoginPage.tsx'), 'utf8');
+  const supabaseLibSrc = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'supabase.ts'), 'utf8');
   const realtimeHookSrc = fs.readFileSync(path.join(ROOT, 'src', 'hooks', 'useRealtimeSync.ts'), 'utf8');
   assert.match(adminPageSrc, /realtimeClient:\s*adminSupabase/);
   assert.match(adminPageSrc, /Promise\.allSettled/);
   assert.match(realtimeHookSrc, /visibilitychange/);
+  assert.doesNotMatch(adminLoginSrc, /if\s*\(admin\)\s*\{\s*return\s*<Navigate\s+to="\/admin"/);
+  assert.match(supabaseLibSrc, /window\.sessionStorage/);
 });
