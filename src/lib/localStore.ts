@@ -1,4 +1,6 @@
 import type {
+  AdminAttemptReview,
+  AdminAttemptReviewItem,
   AdminEndRoundResult,
   AdminOverrideViolationResult,
   Announcement,
@@ -31,6 +33,14 @@ interface LocalAnswerRecord {
   saved_at: string;
 }
 
+interface LocalAllocationRecord {
+  team_uuid: string;
+  round_id: 1 | 2;
+  question_id: string;
+  order_index: number;
+  shuffled_options: string[] | null;
+}
+
 interface LocalState {
   teams: LocalTeamRecord[];
   rounds: Round[];
@@ -39,6 +49,7 @@ interface LocalState {
   answers: LocalAnswerRecord[];
   announcements: Announcement[];
   violations?: TabViolation[];
+  allocations?: LocalAllocationRecord[];
 }
 
 const DEFAULT_ROUNDS: Round[] = [
@@ -932,6 +943,95 @@ function syncTeamScoresInternal(state: LocalState, team: LocalTeamRecord) {
   );
 }
 
+function shuffleCopy<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function allocateTeamRoundQuestions(
+  state: LocalState,
+  teamUuid: string,
+  roundId: 1 | 2
+): LocalAllocationRecord[] {
+  state.allocations = state.allocations ?? [];
+  const existing = state.allocations
+    .filter((a) => a.team_uuid === teamUuid && a.round_id === roundId)
+    .sort((a, b) => a.order_index - b.order_index);
+  if (existing.length > 0) return existing;
+
+  const quotas =
+    roundId === 1
+      ? { easy: 8, medium: 8, hard: 4, total: 20 }
+      : { easy: 6, medium: 8, hard: 6, total: 20 };
+
+  const roundPool = state.questions.filter((q) => q.round_id === roundId);
+  const pickedIds = new Set<string>();
+  const picked: QuestionAdmin[] = [];
+
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const bucket = shuffleCopy(roundPool.filter((q) => q.difficulty === diff));
+    for (const q of bucket.slice(0, quotas[diff])) {
+      picked.push(q);
+      pickedIds.add(q.id);
+    }
+  }
+
+  if (picked.length < quotas.total) {
+    const remaining = shuffleCopy(roundPool.filter((q) => !pickedIds.has(q.id)));
+    for (const q of remaining.slice(0, quotas.total - picked.length)) {
+      picked.push(q);
+      pickedIds.add(q.id);
+    }
+  }
+
+  const ordered = shuffleCopy(picked);
+  const created: LocalAllocationRecord[] = ordered.map((q, idx) => ({
+    team_uuid: teamUuid,
+    round_id: roundId,
+    question_id: q.id,
+    order_index: idx + 1,
+    shuffled_options:
+      q.question_type === 'mcq' && Array.isArray(q.options) ? shuffleCopy(q.options) : null,
+  }));
+
+  state.allocations.push(...created);
+  return created;
+}
+
+function getAllocatedQuestionsForAttempt(
+  state: LocalState,
+  teamUuid: string,
+  roundId: 1 | 2
+): Array<{ question: QuestionAdmin; order_index: number; options: string[] | null }> {
+  const allocs = (state.allocations ?? [])
+    .filter((a) => a.team_uuid === teamUuid && a.round_id === roundId)
+    .sort((a, b) => a.order_index - b.order_index);
+
+  if (allocs.length > 0) {
+    const result: Array<{ question: QuestionAdmin; order_index: number; options: string[] | null }> = [];
+    for (const a of allocs) {
+      const q = state.questions.find((item) => item.id === a.question_id);
+      if (q) {
+        result.push({
+          question: q,
+          order_index: a.order_index,
+          options: a.shuffled_options ?? q.options,
+        });
+      }
+    }
+    return result;
+  }
+
+  return state.questions
+    .filter((q) => q.round_id === roundId)
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((q) => ({ question: q, order_index: q.order_index, options: q.options }));
+}
+
 function gradeSubmissionInternal(
   state: LocalState,
   team: LocalTeamRecord,
@@ -941,9 +1041,9 @@ function gradeSubmissionInternal(
 ): { score: number; submission: RoundSubmission } {
   const roundId = round.id;
   let sub = state.submissions.find((s) => s.team_uuid === team.id && s.round_id === roundId);
-  const questions = state.questions.filter((q) => q.round_id === roundId);
+  const items = getAllocatedQuestionsForAttempt(state, team.id, roundId);
   let rawScore = 0;
-  for (const q of questions) {
+  for (const { question: q } of items) {
     const saved = state.answers.find(
       (a) => a.team_uuid === team.id && a.question_id === q.id
     );
@@ -976,6 +1076,7 @@ function gradeSubmissionInternal(
       round_id: roundId,
       started_at: nowIso,
       submitted_at: nowIso,
+      remaining_seconds: 0,
       status: 'submitted',
       score: cappedScore,
       violation_count: 0,
@@ -987,6 +1088,8 @@ function gradeSubmissionInternal(
   } else {
     sub.status = 'submitted';
     sub.submitted_at = sub.submitted_at ?? nowIso;
+    sub.remaining_seconds = 0;
+    sub.paused_at = null;
     sub.score = cappedScore;
     if (lockReason) {
       sub.is_locked = true;
@@ -1048,6 +1151,23 @@ export const localStore = {
         round.remaining_seconds = 0;
         round.paused_at = null;
         changed = true;
+      }
+
+      if (round.status === 'active') {
+        for (const sub of state.submissions) {
+          if (
+            sub.round_id === round.id &&
+            sub.status === 'in_progress' &&
+            sub.attempt_ends_at &&
+            new Date(sub.attempt_ends_at).getTime() + 2000 <= nowMs
+          ) {
+            const team = state.teams.find((t) => t.id === sub.team_uuid);
+            if (team) {
+              gradeSubmissionInternal(state, team, round, nowIso);
+              changed = true;
+            }
+          }
+        }
       }
 
       if (
@@ -1211,12 +1331,15 @@ export const localStore = {
     let submission =
       state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId) ?? null;
 
+    const nowMs = Date.now();
     if (round.status === 'active' && !submission) {
       submission = {
         id: crypto.randomUUID(),
         team_uuid: teamUuid,
         round_id: roundId,
-        started_at: new Date().toISOString(),
+        started_at: new Date(nowMs).toISOString(),
+        attempt_ends_at: new Date(nowMs + round.duration_minutes * 60 * 1000).toISOString(),
+        remaining_seconds: round.duration_minutes * 60,
         submitted_at: null,
         status: 'in_progress',
         score: 0,
@@ -1226,7 +1349,29 @@ export const localStore = {
         locked_reason: null,
       };
       state.submissions.push(submission);
+      allocateTeamRoundQuestions(state, teamUuid, roundId);
       saveState(state);
+    } else if (
+      round.status === 'active' &&
+      submission &&
+      submission.status === 'in_progress' &&
+      !submission.is_locked
+    ) {
+      let mutated = false;
+      if (!submission.attempt_ends_at) {
+        const remSec = submission.remaining_seconds ?? round.duration_minutes * 60;
+        submission.attempt_ends_at = new Date(nowMs + remSec * 1000).toISOString();
+        submission.paused_at = null;
+        mutated = true;
+      }
+      const hadAlloc = (state.allocations ?? []).some(
+        (a) => a.team_uuid === teamUuid && a.round_id === roundId
+      );
+      if (!hadAlloc) {
+        allocateTeamRoundQuestions(state, teamUuid, roundId);
+        mutated = true;
+      }
+      if (mutated) saveState(state);
     }
 
     const isUnlockedActive = round.status === 'active' && !submission?.is_locked;
@@ -1235,10 +1380,13 @@ export const localStore = {
       return { round, submission, questions: [], answers: {} };
     }
 
-    const questions = state.questions
-      .filter((q) => q.round_id === roundId)
-      .sort((a, b) => a.order_index - b.order_index)
-      .map(stripAnswerKey);
+    const questions: QuestionPublic[] = getAllocatedQuestionsForAttempt(state, teamUuid, roundId).map(
+      ({ question, order_index, options }) => ({
+        ...stripAnswerKey(question),
+        order_index,
+        options,
+      })
+    );
 
     const answers: Record<string, string> = {};
     for (const ans of state.answers) {
@@ -1277,6 +1425,12 @@ export const localStore = {
     }
     if (existingSub?.status === 'submitted') {
       throw new Error(`Round ${roundId} has already been submitted.`);
+    }
+    if (
+      existingSub?.attempt_ends_at &&
+      Date.now() > new Date(existingSub.attempt_ends_at).getTime() + 2000
+    ) {
+      throw new Error(`Your attempt timer for Round ${roundId} has expired.`);
     }
 
     const now = new Date().toISOString();
@@ -1461,7 +1615,7 @@ export const localStore = {
     round.status = 'active';
     round.duration_minutes = effectiveDur;
     round.starts_at = new Date(now).toISOString();
-    round.ends_at = new Date(now + effectiveDur * 60 * 1000).toISOString();
+    round.ends_at = null;
     round.paused_at = null;
     round.remaining_seconds = effectiveDur * 60;
     round.closed_at = null;
@@ -1476,23 +1630,27 @@ export const localStore = {
     if (!round) throw new Error(`Round ${roundId} not found.`);
     if (round.status !== 'active') return round;
     const now = Date.now();
+    const nowIso = new Date(now).toISOString();
     const rem = round.ends_at
       ? Math.max(0, Math.ceil((new Date(round.ends_at).getTime() - now) / 1000))
       : round.remaining_seconds ?? round.duration_minutes * 60;
-    if (rem <= 0) {
-      round.status = 'completed';
-      round.closed_at = new Date(now).toISOString();
-      round.close_reason = 'expired';
-      round.remaining_seconds = 0;
-      round.paused_at = null;
-    } else {
-      round.status = 'paused';
-      round.paused_at = new Date(now).toISOString();
-      round.remaining_seconds = rem;
-      round.ends_at = null;
-      round.closed_at = null;
-      round.close_reason = null;
+
+    for (const sub of state.submissions) {
+      if (sub.round_id === roundId && sub.status === 'in_progress') {
+        sub.remaining_seconds = sub.attempt_ends_at
+          ? Math.max(0, Math.ceil((new Date(sub.attempt_ends_at).getTime() - now) / 1000))
+          : sub.remaining_seconds ?? round.duration_minutes * 60;
+        sub.paused_at = nowIso;
+        sub.attempt_ends_at = null;
+      }
     }
+
+    round.status = 'paused';
+    round.paused_at = nowIso;
+    round.remaining_seconds = rem;
+    round.ends_at = null;
+    round.closed_at = null;
+    round.close_reason = null;
     saveState(state);
     return round;
   },
@@ -1503,11 +1661,21 @@ export const localStore = {
     if (!round) throw new Error(`Round ${roundId} not found.`);
     if (round.status !== 'paused') return round;
     const now = Date.now();
+    const nowIso = new Date(now).toISOString();
     const rem = Math.max(1, round.remaining_seconds ?? round.duration_minutes * 60);
+
+    for (const sub of state.submissions) {
+      if (sub.round_id === roundId && sub.status === 'in_progress') {
+        const subRem = Math.max(1, sub.remaining_seconds ?? round.duration_minutes * 60);
+        sub.attempt_ends_at = new Date(now + subRem * 1000).toISOString();
+        sub.paused_at = null;
+      }
+    }
+
     round.status = 'active';
     round.paused_at = null;
-    round.starts_at = round.starts_at ?? new Date(now).toISOString();
-    round.ends_at = new Date(now + rem * 1000).toISOString();
+    round.starts_at = round.starts_at ?? nowIso;
+    round.ends_at = null;
     round.remaining_seconds = rem;
     round.closed_at = null;
     round.close_reason = null;
@@ -1647,5 +1815,65 @@ export const localStore = {
     state.announcements.unshift(created);
     saveState(state);
     return created;
+  },
+
+  adminGetSubmissions(): RoundSubmission[] {
+    return loadState().submissions;
+  },
+
+  adminGetTeamAttemptReview(teamUuid: string, roundId: 1 | 2): AdminAttemptReview {
+    const state = loadState();
+    const team = state.teams.find((t) => t.id === teamUuid);
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!team || !round) throw new Error('Team or round not found.');
+
+    const submission =
+      state.submissions.find((s) => s.team_uuid === teamUuid && s.round_id === roundId) ?? null;
+
+    const allocCount = (state.allocations ?? []).filter(
+      (a) => a.team_uuid === teamUuid && a.round_id === roundId
+    ).length;
+
+    const allocated = getAllocatedQuestionsForAttempt(state, teamUuid, roundId);
+    const items: AdminAttemptReviewItem[] = allocated.map(({ question: q, order_index, options }) => {
+      const saved = state.answers.find((a) => a.team_uuid === teamUuid && a.question_id === q.id);
+      const ansText = saved?.answer_text ?? '';
+      const userVal =
+        q.question_type === 'text' ? normalizeOutputAnswer(ansText) : ansText.trim();
+      const expectedVal =
+        q.question_type === 'text'
+          ? normalizeOutputAnswer(q.correct_answer)
+          : q.correct_answer.trim();
+      const isCorrect =
+        submission?.status === 'submitted'
+          ? userVal.length > 0 &&
+            (q.case_sensitive
+              ? userVal === expectedVal
+              : userVal.toLowerCase() === expectedVal.toLowerCase())
+          : null;
+      return {
+        order_index,
+        question_id: q.id,
+        title: q.title,
+        category: q.category,
+        difficulty: q.difficulty,
+        question_type: q.question_type,
+        language: q.language,
+        points: q.points,
+        options,
+        correct_answer: q.correct_answer,
+        team_answer: ansText,
+        is_correct: isCorrect,
+        points_awarded: isCorrect ? q.points : 0,
+      };
+    });
+
+    return {
+      team: stripPrivateTeamFields(team),
+      round,
+      submission,
+      allocated_count: allocCount,
+      items,
+    };
   },
 };

@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
-  Code2,
   Loader2,
   Lock,
   PauseCircle,
@@ -22,6 +21,7 @@ import type {
   RoundWorkspace,
   SubmitRoundResult,
 } from '../types/competition';
+import { CodeViewer } from './CodeViewer';
 import { CountdownTimer } from './CountdownTimer';
 
 interface RoundArenaProps {
@@ -184,10 +184,16 @@ export function RoundArena({
   const isLockedAttempt = Boolean(currentSub?.is_locked);
   const isSubmitted = currentSub?.status === 'submitted';
   const isPaused = currentRound?.status === 'paused';
+  const effectiveEndsAt = currentSub?.attempt_ends_at ?? currentRound?.ends_at ?? null;
+  const effectiveRemainingSec =
+    currentSub?.paused_at && typeof currentSub.remaining_seconds === 'number'
+      ? currentSub.remaining_seconds
+      : currentRound?.remaining_seconds;
   const isTimeExpired = Boolean(
-    currentRound?.ends_at &&
-      currentRound.status === 'active' &&
-      Date.now() >= new Date(currentRound.ends_at).getTime()
+    currentRound?.status === 'active' &&
+      ((currentRound.ends_at && Date.now() >= new Date(currentRound.ends_at).getTime()) ||
+        (currentSub?.attempt_ends_at &&
+          Date.now() >= new Date(currentSub.attempt_ends_at).getTime()))
   );
   const isClosed = currentRound?.status === 'completed' || isTimeExpired;
   const isEditable = Boolean(
@@ -413,6 +419,7 @@ export function RoundArena({
   const questions = workspace.questions;
   const currentQ = questions[activeIndex];
   const answeredCount = questions.filter((q) => (answers[q.id] ?? '').trim().length > 0).length;
+  const unansweredCount = Math.max(0, questions.length - answeredCount);
 
   return (
     <div className="cyber-card-glow rounded-2xl overflow-hidden">
@@ -428,7 +435,9 @@ export function RoundArena({
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            Answered {answeredCount} of {questions.length} • Max {workspace.round.max_score} pts
+            Answered <strong className="text-emerald-300">{answeredCount}</strong> • Unanswered{' '}
+            <strong className="text-amber-300">{unansweredCount}</strong> of {questions.length} • Max{' '}
+            {workspace.round.max_score} pts
           </p>
         </div>
 
@@ -456,11 +465,11 @@ export function RoundArena({
           </div>
 
           <CountdownTimer
-            endsAt={workspace.round.ends_at}
+            endsAt={effectiveEndsAt}
             startedAt={workspace.submission?.started_at}
             durationMinutes={workspace.round.duration_minutes}
             status={workspace.round.status}
-            remainingSeconds={workspace.round.remaining_seconds}
+            remainingSeconds={effectiveRemainingSec}
             onExpire={() => void handleTimerExpire()}
           />
 
@@ -632,18 +641,7 @@ export function RoundArena({
             </div>
 
             {currentQ.code_snippet && (
-              <div className="rounded-xl overflow-hidden border border-slate-800 bg-[#03060d]">
-                <div className="px-4 py-2 bg-[#070d1d] border-b border-slate-800 flex items-center justify-between text-xs font-mono text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Code2 className="w-3.5 h-3.5 text-cyan-400" />
-                    {currentQ.language ?? 'source'}
-                  </span>
-                  <span>Inspect carefully</span>
-                </div>
-                <pre className="p-4 text-xs sm:text-sm font-mono text-cyan-100 overflow-x-auto leading-relaxed">
-                  <code>{currentQ.code_snippet}</code>
-                </pre>
-              </div>
+              <CodeViewer code={currentQ.code_snippet} language={currentQ.language} />
             )}
 
             {/* Answer Input */}

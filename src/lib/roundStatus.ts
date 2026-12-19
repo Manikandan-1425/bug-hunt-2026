@@ -34,6 +34,14 @@ export function getParticipantRoundStatus(
   ) {
     return 'Round Closed';
   }
+  if (
+    round.status === 'active' &&
+    submission?.status === 'in_progress' &&
+    submission.attempt_ends_at &&
+    new Date(submission.attempt_ends_at).getTime() <= nowMs
+  ) {
+    return 'Attempt Submitted';
+  }
   if (round.status === 'paused') {
     return 'Round Paused';
   }

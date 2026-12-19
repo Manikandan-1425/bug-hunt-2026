@@ -113,10 +113,11 @@ test('E2E Local Mode: registration, Team ID generation, login, auto-save, gradin
   assert.equal(rounds.find((r) => r.id === 2)?.duration_minutes, 60);
   assert.equal(rounds.find((r) => r.id === 2)?.max_score, 100);
 
-  // Round 1 workspace (20 MCQs x 2 marks), auto-save answer, and submission grading
+  // Round 1 workspace (20 randomly allocated MCQs x 2 marks), auto-save answer, and submission grading
   const ws = localStore.getRoundWorkspace(loggedIn.id, 1);
   assert.equal(ws.questions.length, 20);
-  const q1 = ws.questions[0];
+  const q1 = ws.questions.find((q) => q.id === '11111111-2026-4001-8001-000000000001');
+  assert.ok(q1);
   const savedAt = localStore.saveTeamAnswer(loggedIn.id, 1, q1.id, 'Change i <= n to i < n');
   assert.ok(savedAt);
 
@@ -793,33 +794,42 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   // Start clean Round 1 via Admin
   const startedR1 = localStore.adminStartRound(1, 30);
   assert.equal(startedR1.status, 'active');
-  assert.ok(startedR1.ends_at);
+  assert.ok(startedR1.starts_at);
+  assert.equal(startedR1.ends_at, null);
   assert.equal(getParticipantRoundStatus(startedR1, null), 'Round Open');
 
-  // Both participants receive identical round state & enter Round 1
+  // Both participants receive identical round state & enter Round 1 (personal timers start on Start Round)
   const p1WsInit = localStore.getRoundWorkspace(p1.id, 1);
   const p2WsInit = localStore.getRoundWorkspace(p2.id, 1);
-  assert.equal(p1WsInit.round.ends_at, p2WsInit.round.ends_at);
+  assert.equal(p1WsInit.round.status, 'active');
+  assert.equal(p2WsInit.round.status, 'active');
+  assert.ok(p1WsInit.submission?.attempt_ends_at);
+  assert.ok(p2WsInit.submission?.attempt_ends_at);
   assert.equal(getParticipantRoundStatus(p1WsInit.round, p1WsInit.submission), 'Round Running');
   assert.equal(getParticipantRoundStatus(p2WsInit.round, p2WsInit.submission), 'Round Running');
 
-  // P1 & P2 answer Round 1 Q1 (worth 2 marks) and P1 also answers Q2 (worth 2 marks)
-  localStore.saveTeamAnswer(p1.id, 1, p1WsInit.questions[0].id, 'Change i <= n to i < n');
+  // P1 & P2 answer allocated Round 1 questions
+  const p1Q1 = p1WsInit.questions.find((q) => q.id === '11111111-2026-4001-8001-000000000001');
+  const p1Q2 = p1WsInit.questions.find((q) => q.id === '11111111-2026-4001-8001-000000000002');
+  const p2Q1 = p2WsInit.questions.find((q) => q.id === '11111111-2026-4001-8001-000000000001');
+  assert.ok(p1Q1 && p1Q2 && p2Q1);
+
+  localStore.saveTeamAnswer(p1.id, 1, p1Q1.id, 'Change i <= n to i < n');
   localStore.saveTeamAnswer(
     p1.id,
     1,
-    p1WsInit.questions[1].id,
+    p1Q2.id,
     'Line 2 uses assignment (=) instead of equality comparison (==)'
   );
-  localStore.saveTeamAnswer(p2.id, 1, p2WsInit.questions[0].id, 'Change i <= n to i < n');
+  localStore.saveTeamAnswer(p2.id, 1, p2Q1.id, 'Change i <= n to i < n');
 
   // Admin Pauses Round 1 -> both participants transition to Round Paused with preserved remaining_seconds & writes blocked
   const pausedR1 = localStore.adminPauseRound(1);
   assert.equal(pausedR1.status, 'paused');
   assert.ok((pausedR1.remaining_seconds ?? 0) > 1700 && (pausedR1.remaining_seconds ?? 0) <= 1800);
   assert.equal(pausedR1.ends_at, null);
-  assert.equal(getParticipantRoundStatus(pausedR1, p1WsInit.submission), 'Round Paused');
-  assert.equal(getParticipantRoundStatus(pausedR1, p2WsInit.submission), 'Round Paused');
+  assert.equal(getParticipantRoundStatus(pausedR1, localStore.getTeamSubmissions(p1.id)[0]), 'Round Paused');
+  assert.equal(getParticipantRoundStatus(pausedR1, localStore.getTeamSubmissions(p2.id)[0]), 'Round Paused');
   assert.throws(
     () => localStore.saveTeamAnswer(p1.id, 1, p1WsInit.questions[2].id, 'nope'),
     /paused/i
@@ -828,8 +838,8 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   // Admin Resumes Round 1 -> timer resumes cleanly for all participants using remaining_seconds
   const resumedR1 = localStore.adminResumeRound(1);
   assert.equal(resumedR1.status, 'active');
-  assert.ok(resumedR1.ends_at);
-  assert.equal(getParticipantRoundStatus(resumedR1, p1WsInit.submission), 'Round Running');
+  assert.ok(localStore.getTeamSubmissions(p1.id)[0].attempt_ends_at);
+  assert.equal(getParticipantRoundStatus(resumedR1, localStore.getTeamSubmissions(p1.id)[0]), 'Round Running');
 
   // Tab Switching Violations on Participant 1:
   // Violation #1: Warning only (0 penalty, unlocked)
@@ -858,7 +868,9 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   assert.equal(getParticipantRoundStatus(startedR2, null), 'Round Open');
 
   const p1R2Ws = localStore.getRoundWorkspace(p1.id, 2);
-  localStore.saveTeamAnswer(p1.id, 2, p1R2Ws.questions[0].id, 'O:1\nE:4\nO:3\nE:8');
+  const p1R2Q1 = p1R2Ws.questions.find((q) => q.id === '22222222-2026-4002-8002-000000000001');
+  assert.ok(p1R2Q1);
+  localStore.saveTeamAnswer(p1.id, 2, p1R2Q1.id, 'O:1\nE:4\nO:3\nE:8');
 
   // P1 Tab Violation #1 (warning), Violation #2 (-5 marks penalty reflected on score & leaderboard), Violation #3 (Attempt Locked!)
   const r2v1 = localStore.recordTabViolation(p1.id, 2);
@@ -937,4 +949,148 @@ test('Multi-session (1 Admin + 2 Participants): live round lifecycle, pause/resu
   assert.match(mig008, /'leaderboard_signals'/);
   assert.match(lbPage, /leaderboard_signals/);
   assert.match(authCtx, /is_disabled/);
+});
+
+// ---------------- 7. Randomized Question Allocation, MCQ Shuffle, Re-Login Persistence & Admin Review ----------------
+test('Per-team random question allocation, MCQ option shuffle, re-login persistence, expiry auto-submit, and Admin review', async () => {
+  const memStorage = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+    setItem: (k, v) => memStorage.set(k, String(v)),
+    removeItem: (k) => memStorage.delete(k),
+    clear: () => memStorage.clear(),
+  };
+
+  const { localStore } = loadTsModule(path.join(ROOT, 'src', 'lib', 'localStore.ts'));
+
+  const teamA = await localStore.registerTeam({
+    teamName: 'Random Squad A',
+    collegeName: 'CIT',
+    leaderName: 'Ravi',
+    leaderEmail: 'ravi@cit.edu',
+    leaderPhone: '+91 98765 33331',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  const teamB = await localStore.registerTeam({
+    teamName: 'Random Squad B',
+    collegeName: 'PSG',
+    leaderName: 'Ananya',
+    leaderEmail: 'ananya@psg.edu',
+    leaderPhone: '+91 98765 33332',
+    members: [],
+    password: 'StrongPassword123!',
+  });
+
+  localStore.adminStartRound(1, 30);
+  localStore.adminStartRound(2, 60);
+
+  // Allocate Round 1 & Round 2 for both teams independently
+  const wsA1 = localStore.getRoundWorkspace(teamA.id, 1);
+  const wsB1 = localStore.getRoundWorkspace(teamB.id, 1);
+  assert.equal(wsA1.questions.length, 20);
+  assert.equal(wsB1.questions.length, 20);
+
+  // Unique questions per team (no duplicates)
+  assert.equal(new Set(wsA1.questions.map((q) => q.id)).size, 20);
+  assert.equal(new Set(wsB1.questions.map((q) => q.id)).size, 20);
+
+  // Difficulty quotas preserved for Round 1 (8 easy, 8 medium, 4 hard)
+  assert.equal(wsA1.questions.filter((q) => q.difficulty === 'easy').length, 8);
+  assert.equal(wsA1.questions.filter((q) => q.difficulty === 'medium').length, 8);
+  assert.equal(wsA1.questions.filter((q) => q.difficulty === 'hard').length, 4);
+
+  // Order across Team A and Team B is independently shuffled
+  assert.notDeepEqual(
+    wsA1.questions.map((q) => q.id),
+    wsB1.questions.map((q) => q.id)
+  );
+
+  // Round 2 random allocation (6 easy, 8 medium, 6 hard) & independent order
+  const wsA2 = localStore.getRoundWorkspace(teamA.id, 2);
+  const wsB2 = localStore.getRoundWorkspace(teamB.id, 2);
+  assert.equal(wsA2.questions.length, 20);
+  assert.equal(wsB2.questions.length, 20);
+  assert.equal(new Set(wsA2.questions.map((q) => q.id)).size, 20);
+  assert.equal(wsA2.questions.filter((q) => q.difficulty === 'easy').length, 6);
+  assert.equal(wsA2.questions.filter((q) => q.difficulty === 'medium').length, 8);
+  assert.equal(wsA2.questions.filter((q) => q.difficulty === 'hard').length, 6);
+  assert.notDeepEqual(
+    wsA2.questions.map((q) => q.id),
+    wsB2.questions.map((q) => q.id)
+  );
+
+  // Save answer, log out, re-login, and verify same order, options, answers, and timer deadline persist
+  const pickedA2 = wsA2.questions.find((q) => q.id === '22222222-2026-4002-8002-000000000011');
+  assert.ok(pickedA2);
+  localStore.saveTeamAnswer(teamA.id, 2, pickedA2.id, 'CYBER\nsecurity\n13');
+  const originalDeadline = wsA2.submission?.attempt_ends_at;
+
+  localStore.logoutTeam();
+  const reLogged = await localStore.loginTeam(teamA.team_id, 'StrongPassword123!');
+  const wsA1Reload = localStore.getRoundWorkspace(reLogged.id, 1);
+  const wsA2Reload = localStore.getRoundWorkspace(reLogged.id, 2);
+
+  assert.deepEqual(
+    wsA1Reload.questions.map((q) => q.id),
+    wsA1.questions.map((q) => q.id)
+  );
+  assert.deepEqual(
+    wsA1Reload.questions.map((q) => q.options),
+    wsA1.questions.map((q) => q.options)
+  );
+  assert.deepEqual(
+    wsA2Reload.questions.map((q) => q.id),
+    wsA2.questions.map((q) => q.id)
+  );
+  assert.equal(wsA2Reload.answers[pickedA2.id], 'CYBER\nsecurity\n13');
+  assert.equal(wsA2Reload.submission?.attempt_ends_at, originalDeadline);
+
+  // Simulate Team A Round 2 personal timer expiry -> server syncExpiredRounds auto-submits & grades 5 marks!
+  const storedState = JSON.parse(globalThis.localStorage.getItem('bughunt2026_local_state_v1'));
+  storedState.submissions = storedState.submissions.map((s) =>
+    s.team_uuid === teamA.id && s.round_id === 2
+      ? { ...s, attempt_ends_at: new Date(Date.now() - 5000).toISOString() }
+      : s
+  );
+  globalThis.localStorage.setItem('bughunt2026_local_state_v1', JSON.stringify(storedState));
+  assert.equal(localStore.syncExpiredRounds(), true);
+
+  // Admin review returns allocated order + correctness + expected key without touching Team B
+  const reviewA2 = localStore.adminGetTeamAttemptReview(teamA.id, 2);
+  assert.equal(reviewA2.allocated_count, 20);
+  assert.equal(reviewA2.submission?.status, 'submitted');
+  assert.equal(reviewA2.submission?.score, 5);
+  const reviewedItem = reviewA2.items.find((item) => item.question_id === pickedA2.id);
+  assert.equal(reviewedItem?.is_correct, true);
+  assert.equal(reviewedItem?.points_awarded, 5);
+
+  // Verify Team B is still in_progress (independent timer & allocation!)
+  const subB2 = localStore.getTeamSubmissions(teamB.id).find((s) => s.round_id === 2);
+  assert.equal(subB2?.status, 'in_progress');
+
+  // Verify HH:MM:SS timer, syntax highlighter CodeViewer, RoundArena counters, Admin UI & Migration 010
+  const timerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'CountdownTimer.tsx'), 'utf8');
+  const codeViewerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'CodeViewer.tsx'), 'utf8');
+  const arenaSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RoundArena.tsx'), 'utf8');
+  const adminSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'AdminDashboardPage.tsx'), 'utf8');
+  const teamSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'TeamDashboardPage.tsx'), 'utf8');
+  const mig010 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '010_random_allocation_team_timer.sql'),
+    'utf8'
+  );
+
+  assert.match(timerSrc, /\$\{String\(hours\)\.padStart\(2, '0'\)\}:\$\{String\(mins\)\.padStart\(2, '0'\)\}:\$\{String\(secs\)\.padStart\(2, '0'\)\}/);
+  assert.match(codeViewerSrc, /code\.split\(\/\\r\\n\|\\r\|\\n\/\)/);
+  assert.match(arenaSrc, /<CodeViewer/);
+  assert.match(arenaSrc, /Unanswered/);
+  assert.match(adminSrc, /adminGetTeamAttemptReview/);
+  assert.match(adminSrc, /Insufficient questions in bank/i);
+  assert.match(teamSrc, /Start Round/);
+  assert.match(mig010, /CREATE TABLE IF NOT EXISTS public\.team_round_allocations/);
+  assert.match(mig010, /_allocate_team_round_questions/);
+  assert.match(mig010, /_shuffle_jsonb_array/);
+  assert.match(mig010, /admin_get_team_attempt_review/);
+  assert.doesNotMatch(mig010, /DELETE FROM public\.(teams|rounds|questions|round_submissions|team_answers)/i);
 });

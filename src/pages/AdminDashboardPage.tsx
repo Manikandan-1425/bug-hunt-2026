@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Eye,
   FileJson,
   FileSpreadsheet,
   HelpCircle,
@@ -25,6 +26,7 @@ import {
   Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
@@ -32,6 +34,7 @@ import { normalizeOutputAnswer } from '../lib/answerNormalization';
 import { CountdownTimer } from '../components/CountdownTimer';
 import { competitionService } from '../services/competitionService';
 import type {
+  AdminAttemptReview,
   Announcement,
   AnnouncementPriority,
   Difficulty,
@@ -111,6 +114,12 @@ export function AdminDashboardPage() {
   const [questionRoundFilter, setQuestionRoundFilter] = useState<1 | 2>(1);
   const [questionDraft, setQuestionDraft] = useState<QuestionDraft | null>(null);
 
+  // Team allocated questions & attempt review modal
+  const [reviewTeam, setReviewTeam] = useState<Team | null>(null);
+  const [reviewRoundId, setReviewRoundId] = useState<1 | 2>(1);
+  const [reviewData, setReviewData] = useState<AdminAttemptReview | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+
   // Announcement form
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
@@ -156,6 +165,7 @@ export function AdminDashboardPage() {
       { table: 'rounds' },
       { table: 'teams' },
       { table: 'round_submissions' },
+      { table: 'team_round_allocations' },
       { table: 'tab_violations' },
       { table: 'announcements' },
       { table: 'leaderboard_signals' },
@@ -515,8 +525,41 @@ export function AdminDashboardPage() {
     );
   });
 
+  const getRoundBankStats = (rid: 1 | 2) => {
+    const qs = questions.filter((q) => q.round_id === rid);
+    const easy = qs.filter((q) => q.difficulty === 'easy').length;
+    const medium = qs.filter((q) => q.difficulty === 'medium').length;
+    const hard = qs.filter((q) => q.difficulty === 'hard').length;
+    const targets =
+      rid === 1
+        ? { total: 20, easy: 8, medium: 8, hard: 4 }
+        : { total: 20, easy: 6, medium: 8, hard: 6 };
+    const isSufficient =
+      qs.length >= targets.total &&
+      easy >= targets.easy &&
+      medium >= targets.medium &&
+      hard >= targets.hard;
+    return { total: qs.length, easy, medium, hard, isSufficient };
+  };
+
+  const openAttemptReview = async (targetTeam: Team, roundId: 1 | 2 = 1) => {
+    setReviewTeam(targetTeam);
+    setReviewRoundId(roundId);
+    setReviewLoading(true);
+    setReviewData(null);
+    try {
+      const res = await competitionService.adminGetTeamAttemptReview(targetTeam.id, roundId);
+      setReviewData(res);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to load team allocation review.');
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
   const roundQuestions = questions.filter((q) => q.round_id === questionRoundFilter);
   const roundQuestionPoints = roundQuestions.reduce((acc, q) => acc + q.points, 0);
+  const selectedRoundStats = getRoundBankStats(questionRoundFilter);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -655,6 +698,7 @@ export function AdminDashboardPage() {
                 <RoundConfigCard
                   key={round.id}
                   round={round}
+                  bankStats={getRoundBankStats(round.id)}
                   onAction={handleRoundAction}
                   onConfigSave={handleSaveRoundConfig}
                   onExpire={handleRoundExpired}
@@ -729,6 +773,14 @@ export function AdminDashboardPage() {
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void openAttemptReview(t, 1)}
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 cursor-pointer"
+                              title="View Allocated Questions & Submission Review"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => void handleToggleDisableTeam(t)}
@@ -962,6 +1014,34 @@ export function AdminDashboardPage() {
                 </button>
               </div>
 
+              {/* Difficulty Bank Distribution & Warning */}
+              <div
+                className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 text-xs font-mono ${
+                  selectedRoundStats.isSufficient
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-bold">
+                    Round {questionRoundFilter} Pool: {selectedRoundStats.total} / 20 Questions
+                  </span>
+                  <span>
+                    Easy: {selectedRoundStats.easy}/{questionRoundFilter === 1 ? 8 : 6}
+                  </span>
+                  <span>Medium: {selectedRoundStats.medium}/8</span>
+                  <span>
+                    Hard: {selectedRoundStats.hard}/{questionRoundFilter === 1 ? 4 : 6}
+                  </span>
+                </div>
+                {!selectedRoundStats.isSufficient && (
+                  <span className="inline-flex items-center gap-1.5 text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    Insufficient questions in bank for full randomized difficulty quota!
+                  </span>
+                )}
+              </div>
+
               <div className="space-y-3">
                 {roundQuestions.map((q) => (
                   <div
@@ -1060,13 +1140,22 @@ export function AdminDashboardPage() {
                             {t.total_score}
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openScoreEditor(t)}
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-cyan-300 cursor-pointer"
-                            >
-                              Adjust
-                            </button>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void openAttemptReview(t, 1)}
+                                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-sky-300 cursor-pointer"
+                              >
+                                Review
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openScoreEditor(t)}
+                                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-cyan-300 cursor-pointer"
+                              >
+                                Adjust
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1550,17 +1639,155 @@ export function AdminDashboardPage() {
           </form>
         </div>
       )}
+      {/* Team Allocated Questions & Submission Review Modal */}
+      {reviewTeam && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="cyber-card-glow rounded-2xl max-w-4xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <p className="font-mono text-xs text-cyan-400 uppercase">
+                  Allocated Questions &amp; Attempt Review
+                </p>
+                <h3 className="font-display text-xl font-bold text-white">
+                  {reviewTeam.team_name}{' '}
+                  <span className="font-mono text-sm text-cyan-300">({reviewTeam.team_id})</span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewTeam(null)}
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {([1, 2] as const).map((rid) => (
+                  <button
+                    key={rid}
+                    type="button"
+                    onClick={() => void openAttemptReview(reviewTeam, rid)}
+                    className={`px-4 py-2 rounded-xl text-xs font-mono border cursor-pointer ${
+                      reviewRoundId === rid
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    Round {rid}
+                  </button>
+                ))}
+              </div>
+              {reviewData && (
+                <div className="text-xs font-mono text-slate-300 flex flex-wrap gap-3">
+                  <span>
+                    Status:{' '}
+                    <strong className="text-cyan-300">
+                      {reviewData.submission?.status ?? 'not started'}
+                    </strong>
+                  </span>
+                  <span>
+                    Score:{' '}
+                    <strong className="text-emerald-300">
+                      {reviewData.submission?.score ?? 0} / {reviewData.round.max_score}
+                    </strong>
+                  </span>
+                  <span>
+                    Allocated: <strong>{reviewData.allocated_count}</strong> / 20
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {reviewLoading ? (
+              <div className="py-12 flex justify-center">
+                <div className="w-7 h-7 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+              </div>
+            ) : !reviewData || reviewData.items.length === 0 ? (
+              <p className="text-sm text-slate-400 py-6 text-center">
+                No allocated questions or submission found for Round {reviewRoundId}.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {reviewData.items.map((item) => (
+                  <div
+                    key={item.question_id}
+                    className="rounded-xl bg-[#050a18] border border-slate-800 p-4 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-cyan-300 font-bold">Q{item.order_index}</span>
+                        <span className="text-white font-semibold">{item.title}</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">
+                          {item.difficulty}
+                        </span>
+                        <span className="text-slate-400">{item.points} pts</span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded ${
+                          item.is_correct === true
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : item.is_correct === false
+                              ? 'bg-rose-500/15 text-rose-300'
+                              : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {item.is_correct === true
+                          ? `Correct (+${item.points_awarded})`
+                          : item.is_correct === false
+                            ? 'Incorrect (0)'
+                            : 'Pending / In Progress'}
+                      </span>
+                    </div>
+
+                    {Array.isArray(item.options) && item.options.length > 0 && (
+                      <p className="text-[11px] font-mono text-slate-400">
+                        Team Option Order: {item.options.join(' | ')}
+                      </p>
+                    )}
+
+                    <div className="grid sm:grid-cols-2 gap-3 text-xs font-mono">
+                      <div className="p-2.5 rounded-lg bg-[#03060f] border border-slate-800">
+                        <span className="text-slate-500 block mb-1">Team Answer:</span>
+                        <pre className="whitespace-pre-wrap text-cyan-200">
+                          {item.team_answer || '(unanswered)'}
+                        </pre>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[#03060f] border border-slate-800">
+                        <span className="text-slate-500 block mb-1">Expected Answer Key:</span>
+                        <pre className="whitespace-pre-wrap text-emerald-300">
+                          {item.correct_answer}
+                        </pre>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function RoundConfigCard({
   round,
+  bankStats,
   onAction,
   onConfigSave,
   onExpire,
 }: {
   round: Round;
+  bankStats: {
+    total: number;
+    easy: number;
+    medium: number;
+    hard: number;
+    totalTarget?: number;
+    isSufficient: boolean;
+  };
   onAction: (
     round: Round,
     action: AdminRoundAction,
@@ -1576,6 +1803,10 @@ function RoundConfigCard({
     setDuration(round.duration_minutes);
     setMaxScore(round.max_score);
   }, [round.duration_minutes, round.max_score]);
+
+  const reqEasy = round.id === 1 ? 8 : 6;
+  const reqMed = 8;
+  const reqHard = round.id === 1 ? 4 : 6;
 
   return (
     <div className="cyber-card rounded-2xl p-6 space-y-5">
@@ -1596,6 +1827,32 @@ function RoundConfigCard({
         >
           {round.status}
         </span>
+      </div>
+
+      {/* Question bank counts & difficulty distribution */}
+      <div
+        className={`rounded-xl p-3 border text-xs font-mono space-y-1 ${
+          bankStats.isSufficient
+            ? 'bg-[#050a18] border-slate-800 text-slate-300'
+            : 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+        }`}
+      >
+        <div className="flex items-center justify-between">
+          <span>
+            Question Count: <strong className="text-cyan-300">{bankStats.total}</strong> / 20
+          </span>
+          <span>Duration: {round.duration_minutes}m</span>
+        </div>
+        <div className="text-[11px] text-slate-400">
+          Easy: {bankStats.easy}/{reqEasy} • Medium: {bankStats.medium}/{reqMed} • Hard:{' '}
+          {bankStats.hard}/{reqHard}
+        </div>
+        {!bankStats.isSufficient && (
+          <div className="text-[11px] text-amber-300 flex items-center gap-1 pt-0.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            Warning: Question bank has fewer questions than the required quota.
+          </div>
+        )}
       </div>
 
       {(round.status === 'active' || round.status === 'paused') && (

@@ -159,12 +159,30 @@ export function TeamDashboardPage() {
           <div className="flex flex-wrap items-center gap-4">
             {displayedRound && (
               <CountdownTimer
-                endsAt={displayedRound.ends_at}
+                endsAt={
+                  activeSubmission?.status === 'in_progress'
+                    ? (activeSubmission.attempt_ends_at ?? displayedRound.ends_at)
+                    : null
+                }
                 startedAt={activeSubmission?.started_at}
                 durationMinutes={displayedRound.duration_minutes}
-                status={displayedRound.status}
-                remainingSeconds={displayedRound.remaining_seconds}
-                label={`R${displayedRound.id} Timer`}
+                status={
+                  activeSubmission?.status === 'in_progress'
+                    ? displayedRound.status
+                    : displayedRound.status === 'paused'
+                      ? 'paused'
+                      : 'upcoming'
+                }
+                remainingSeconds={
+                  activeSubmission?.paused_at
+                    ? activeSubmission.remaining_seconds
+                    : displayedRound.remaining_seconds
+                }
+                label={
+                  activeSubmission?.status === 'in_progress'
+                    ? `R${displayedRound.id} Timer`
+                    : `R${displayedRound.id} Duration`
+                }
                 onExpire={handleRoundExpired}
               />
             )}
@@ -328,7 +346,11 @@ export function TeamDashboardPage() {
                         </p>
                       )}
 
-                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-center font-mono text-xs">
+                      <div className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-center font-mono text-xs">
+                        <div>
+                          <p className="text-slate-500">Questions</p>
+                          <p className="text-slate-200">20</p>
+                        </div>
                         <div>
                           <p className="text-slate-500">Duration</p>
                           <p className="text-slate-200">{round.duration_minutes}m</p>
@@ -353,7 +375,7 @@ export function TeamDashboardPage() {
                         <Play className="w-4 h-4" />
                         {statusLabel === 'Round Running'
                           ? `Resume Round ${round.id}`
-                          : `Enter Round ${round.id}`}
+                          : `Start Round ${round.id}`}
                       </button>
                     ) : isSubmitted ? (
                       <button

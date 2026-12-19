@@ -2,6 +2,7 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { localStore } from '../lib/localStore';
 import type {
+  AdminAttemptReview,
   AdminEndRoundResult,
   AdminOverrideViolationResult,
   AdminUser,
@@ -493,13 +494,30 @@ export const competitionService = {
   },
 
   async adminGetSubmissions(): Promise<RoundSubmission[]> {
-    const client = requireSupabase();
-    const { data, error } = await client
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminGetSubmissions();
+    }
+    const { data, error } = await supabase
       .from('round_submissions')
       .select('*')
       .order('round_id', { ascending: true });
     if (error) throw new Error(error.message);
     return (data ?? []) as RoundSubmission[];
+  },
+
+  async adminGetTeamAttemptReview(
+    teamUuid: string,
+    roundId: 1 | 2
+  ): Promise<AdminAttemptReview> {
+    if (!isSupabaseConfigured || !supabase) {
+      return localStore.adminGetTeamAttemptReview(teamUuid, roundId);
+    }
+    const { data, error } = await supabase.rpc('admin_get_team_attempt_review', {
+      p_team_uuid: teamUuid,
+      p_round_id: roundId,
+    });
+    if (error) throw new Error(error.message);
+    return data as AdminAttemptReview;
   },
 
   async adminGetViolations(): Promise<TabViolation[]> {

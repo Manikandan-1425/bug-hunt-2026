@@ -17,9 +17,7 @@ function formatClock(totalSeconds: number): string {
   const hours = Math.floor(safe / 3600);
   const mins = Math.floor((safe % 3600) / 60);
   const secs = safe % 60;
-  return hours > 0
-    ? `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-    : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function CountdownTimer({
@@ -112,10 +110,11 @@ export function CountdownTimer({
   }
 
   if (remainingMs === null) {
+    const idleSec = durationMinutes ? durationMinutes * 60 : 0;
     return (
       <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs font-mono text-slate-300">
         <Clock className="w-3.5 h-3.5 text-cyan-400" />
-        <span>{durationMinutes ? `${String(durationMinutes).padStart(2, '0')}:00` : '--:--'}</span>
+        <span>{durationMinutes ? formatClock(idleSec) : '--:--:--'}</span>
       </div>
     );
   }

@@ -74,6 +74,9 @@ export interface RoundSubmission {
   team_uuid: string;
   round_id: 1 | 2;
   started_at: string;
+  attempt_ends_at?: string | null;
+  paused_at?: string | null;
+  remaining_seconds?: number | null;
   submitted_at: string | null;
   status: 'in_progress' | 'submitted';
   score: number;
@@ -82,6 +85,30 @@ export interface RoundSubmission {
   is_locked?: boolean;
   locked_reason?: string | null;
   last_violation_at?: string | null;
+}
+
+export interface AdminAttemptReviewItem {
+  order_index: number;
+  question_id: string;
+  title: string;
+  category: string;
+  difficulty: Difficulty;
+  question_type: QuestionType;
+  language: string | null;
+  points: number;
+  options: string[] | null;
+  correct_answer: string;
+  team_answer: string;
+  is_correct: boolean | null;
+  points_awarded: number;
+}
+
+export interface AdminAttemptReview {
+  team: Team;
+  round: Round;
+  submission: RoundSubmission | null;
+  allocated_count: number;
+  items: AdminAttemptReviewItem[];
 }
 
 export interface TabViolation {
