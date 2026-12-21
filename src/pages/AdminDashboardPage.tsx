@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -238,23 +238,6 @@ export function AdminDashboardPage() {
       // ignore transient expiry sync failure
     }
   }, [syncLiveAdminData]);
-
-  const handleSaveRoundConfig = async (
-    roundId: 1 | 2,
-    durationMinutes: number,
-    maxScore: number
-  ) => {
-    try {
-      await competitionService.adminUpdateRound(roundId, {
-        duration_minutes: durationMinutes,
-        max_score: maxScore,
-      });
-      notify('success', `Round ${roundId} configuration updated.`);
-      await loadAll();
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to update round config.');
-    }
-  };
 
   // ---------------- TEAM MANAGEMENT ----------------
   const handleDeleteTeam = async () => {
@@ -714,7 +697,6 @@ export function AdminDashboardPage() {
                   round={round}
                   bankStats={getRoundBankStats(round.id)}
                   onAction={handleRoundAction}
-                  onConfigSave={handleSaveRoundConfig}
                   onExpire={handleRoundExpired}
                 />
               ))}
@@ -1778,7 +1760,6 @@ function RoundConfigCard({
   round,
   bankStats,
   onAction,
-  onConfigSave,
   onExpire,
 }: {
   round: Round;
@@ -1795,17 +1776,8 @@ function RoundConfigCard({
     action: AdminRoundAction,
     overrideDurationMinutes?: number
   ) => Promise<void>;
-  onConfigSave: (roundId: 1 | 2, duration: number, maxScore: number) => Promise<void>;
   onExpire: () => Promise<void>;
 }) {
-  const [duration, setDuration] = useState(round.duration_minutes);
-  const [maxScore, setMaxScore] = useState(round.max_score);
-
-  useEffect(() => {
-    setDuration(round.duration_minutes);
-    setMaxScore(round.max_score);
-  }, [round.duration_minutes, round.max_score]);
-
   const reqEasy = round.id === 1 ? 8 : 6;
   const reqMed = 8;
   const reqHard = round.id === 1 ? 4 : 6;
@@ -1876,39 +1848,6 @@ function RoundConfigCard({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
-        <label className="space-y-1 text-xs font-mono text-slate-300">
-          <span>Duration (min)</span>
-          <input
-            type="number"
-            min={5}
-            max={360}
-            value={duration}
-            onChange={(e) => setDuration(Number(e.target.value))}
-            className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-white"
-          />
-        </label>
-        <label className="space-y-1 text-xs font-mono text-slate-300">
-          <span>Max Score (R1+R2 ≤ 140)</span>
-          <input
-            type="number"
-            min={1}
-            max={140}
-            value={maxScore}
-            onChange={(e) => setMaxScore(Number(e.target.value))}
-            className="w-full px-3 py-2 rounded-lg bg-[#050a18] border border-slate-700 text-white"
-          />
-        </label>
-      </div>
-
-      <button
-        type="button"
-        onClick={() => void onConfigSave(round.id, duration, maxScore)}
-        className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono text-cyan-300 cursor-pointer"
-      >
-        Save Round Configuration
-      </button>
-
       <div className="space-y-1.5">
         <span className="text-[11px] font-mono uppercase text-slate-400">
           Round Status (Admin Control)
@@ -1927,7 +1866,7 @@ function RoundConfigCard({
           </button>
           <button
             type="button"
-            onClick={() => void onAction(round, 'start', duration)}
+            onClick={() => void onAction(round, 'start')}
             className={`py-2 rounded-xl border text-xs font-mono cursor-pointer transition-colors ${
               round.status === 'active'
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-semibold'
@@ -1953,7 +1892,7 @@ function RoundConfigCard({
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800">
         <button
           type="button"
-          onClick={() => void onAction(round, 'start', duration)}
+          onClick={() => void onAction(round, 'start')}
           className="py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-mono text-emerald-200 inline-flex items-center justify-center gap-1 cursor-pointer"
         >
           <Play className="w-3.5 h-3.5" />
