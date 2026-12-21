@@ -1699,6 +1699,31 @@ export const localStore = {
     return round;
   },
 
+  adminSetRoundStatus(
+    roundId: 1 | 2,
+    status: 'upcoming' | 'active' | 'completed',
+    durationMinutes?: number
+  ): Round {
+    if (status === 'active') {
+      return this.adminStartRound(roundId, durationMinutes);
+    }
+    if (status === 'completed') {
+      return this.adminCloseRound(roundId);
+    }
+    const state = loadState();
+    const round = state.rounds.find((r) => r.id === roundId);
+    if (!round) throw new Error(`Round ${roundId} not found.`);
+    round.status = 'upcoming';
+    round.starts_at = null;
+    round.ends_at = null;
+    round.paused_at = null;
+    round.remaining_seconds = null;
+    round.closed_at = null;
+    round.close_reason = null;
+    saveState(state);
+    return round;
+  },
+
   adminEndRound(roundId: 1 | 2): AdminEndRoundResult {
     const state = loadState();
     const round = state.rounds.find((r) => r.id === roundId);

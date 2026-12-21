@@ -298,7 +298,7 @@ export function HomePage() {
                           : item.status === 'completed'
                             ? 'Completed'
                             : item.status === 'upcoming'
-                              ? 'Not Started Yet'
+                              ? 'Upcoming'
                               : item.status}
                     </span>
                   </div>

@@ -57,7 +57,7 @@ type AdminTab =
   | 'leaderboard'
   | 'announcements';
 
-type AdminRoundAction = 'start' | 'pause' | 'resume' | 'close' | 'end';
+type AdminRoundAction = 'upcoming' | 'start' | 'pause' | 'resume' | 'close' | 'end';
 
 interface QuestionDraft {
   id?: string;
@@ -201,7 +201,10 @@ export function AdminDashboardPage() {
           ? overrideDurationMinutes
           : round.duration_minutes;
 
-      if (action === 'start') {
+      if (action === 'upcoming') {
+        await competitionService.adminSetRoundStatus(round.id, 'upcoming');
+        notify('success', `Round ${round.id} status set to Upcoming.`);
+      } else if (action === 'start') {
         await competitionService.adminStartRound(round.id, effectiveDuration);
         notify('success', `Round ${round.id} started (${effectiveDuration}:00) for all teams.`);
       } else if (action === 'pause') {
@@ -1905,6 +1908,47 @@ function RoundConfigCard({
       >
         Save Round Configuration
       </button>
+
+      <div className="space-y-1.5">
+        <span className="text-[11px] font-mono uppercase text-slate-400">
+          Round Status (Admin Control)
+        </span>
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => void onAction(round, 'upcoming')}
+            className={`py-2 rounded-xl border text-xs font-mono cursor-pointer transition-colors ${
+              round.status === 'upcoming'
+                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 font-semibold'
+                : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+          >
+            Upcoming
+          </button>
+          <button
+            type="button"
+            onClick={() => void onAction(round, 'start', duration)}
+            className={`py-2 rounded-xl border text-xs font-mono cursor-pointer transition-colors ${
+              round.status === 'active'
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-semibold'
+                : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+          >
+            Active
+          </button>
+          <button
+            type="button"
+            onClick={() => void onAction(round, 'close')}
+            className={`py-2 rounded-xl border text-xs font-mono cursor-pointer transition-colors ${
+              round.status === 'completed'
+                ? 'bg-sky-500/20 border-sky-400 text-sky-200 font-semibold'
+                : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+          >
+            Completed
+          </button>
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800">
         <button

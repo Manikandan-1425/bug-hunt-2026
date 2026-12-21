@@ -655,6 +655,39 @@ export const competitionService = {
     return data as Round;
   },
 
+  async adminSetRoundStatus(
+    roundId: 1 | 2,
+    status: 'upcoming' | 'active' | 'completed',
+    durationMinutes?: number
+  ): Promise<Round> {
+    if (!isSupabaseConfigured || !adminSupabase) {
+      return localStore.adminSetRoundStatus(roundId, status, durationMinutes);
+    }
+    if (status === 'active') {
+      return this.adminStartRound(roundId, durationMinutes);
+    }
+    if (status === 'completed') {
+      return this.adminCloseRound(roundId);
+    }
+    const { data, error } = await adminSupabase
+      .from('rounds')
+      .update({
+        status: 'upcoming',
+        starts_at: null,
+        ends_at: null,
+        paused_at: null,
+        remaining_seconds: null,
+        closed_at: null,
+        close_reason: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', roundId)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data as Round;
+  },
+
   async adminEndRound(roundId: 1 | 2): Promise<AdminEndRoundResult> {
     if (!isSupabaseConfigured || !adminSupabase) {
       return localStore.adminEndRound(roundId);

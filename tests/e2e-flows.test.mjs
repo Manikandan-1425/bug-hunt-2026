@@ -1201,7 +1201,7 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registra
   assert.equal(formatParticipantRoundBadge('Round Open'), 'Active');
   assert.equal(formatParticipantRoundBadge('Round Running'), 'Active');
   assert.equal(formatParticipantRoundBadge('Round Paused'), 'Paused');
-  assert.equal(formatParticipantRoundBadge('Waiting for Admin'), 'Not Started Yet');
+  assert.equal(formatParticipantRoundBadge('Waiting for Admin'), 'Upcoming');
   assert.equal(formatParticipantRoundBadge('Round Closed'), 'Completed');
   assert.equal(formatParticipantRoundBadge('Attempt Submitted'), 'Completed');
   assert.equal(formatParticipantRoundBadge('Attempt Locked'), 'Attempt Locked');
@@ -1212,6 +1212,7 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registra
   const realtimeHookSrc = fs.readFileSync(path.join(ROOT, 'src', 'hooks', 'useRealtimeSync.ts'), 'utf8');
   assert.match(adminPageSrc, /realtimeClient:\s*adminSupabase/);
   assert.match(adminPageSrc, /Promise\.allSettled/);
+  assert.match(adminPageSrc, /adminSetRoundStatus/);
   assert.match(realtimeHookSrc, /visibilitychange/);
   assert.doesNotMatch(adminLoginSrc, /if\s*\(admin\)\s*\{\s*return\s*<Navigate\s+to="\/admin"/);
   assert.match(supabaseLibSrc, /window\.sessionStorage/);

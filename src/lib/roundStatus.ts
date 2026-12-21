@@ -12,7 +12,7 @@ export type ParticipantRoundStatusLabel =
 export type ParticipantRoundDisplayBadge =
   | 'Active'
   | 'Paused'
-  | 'Not Started Yet'
+  | 'Upcoming'
   | 'Completed'
   | 'Attempt Locked';
 
@@ -25,7 +25,7 @@ export function formatParticipantRoundBadge(
   }
   if (statusLabel === 'Round Paused') return 'Paused';
   if (statusLabel === 'Round Open' || statusLabel === 'Round Running') return 'Active';
-  return 'Not Started Yet';
+  return 'Upcoming';
 }
 
 export function isRoundServerOpen(round: Round, nowMs = Date.now()): boolean {
