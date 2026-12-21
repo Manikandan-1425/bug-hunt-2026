@@ -31,37 +31,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     try {
-      const [currentAdmin, currentTeam] = await Promise.all([
+      const [adminRes, teamRes] = await Promise.allSettled([
         competitionService.getCurrentAdmin(),
         competitionService.getCurrentTeamProfile(),
       ]);
 
-      if (!currentAdmin && currentTeam?.is_disabled) {
-        setRevokedMessage(
-          currentTeam.disabled_reason
-            ? `Participant access revoked: ${currentTeam.disabled_reason}`
-            : 'Participant access has been disabled by the administrator.'
-        );
-        intentionalSignOutRef.current = true;
-        await competitionService.signOut().catch(() => undefined);
-        setAdmin(null);
-        setTeam(null);
-        return;
+      if (adminRes.status === 'fulfilled') {
+        setAdmin(adminRes.value);
       }
 
-      if (!currentAdmin && !currentTeam && previousTeamIdRef.current && !intentionalSignOutRef.current) {
-        setRevokedMessage(
-          'Your team session is no longer active because the team was deleted or access was revoked by the administrator.'
-        );
-        await competitionService.signOut().catch(() => undefined);
-      }
+      if (teamRes.status === 'fulfilled') {
+        const currentTeam = teamRes.value;
+        const currentAdmin = adminRes.status === 'fulfilled' ? adminRes.value : null;
 
-      intentionalSignOutRef.current = false;
-      setAdmin(currentAdmin);
-      setTeam(currentTeam);
+        if (!currentAdmin && currentTeam?.is_disabled) {
+          setRevokedMessage(
+            currentTeam.disabled_reason
+              ? `Participant access revoked: ${currentTeam.disabled_reason}`
+              : 'Participant access has been disabled by the administrator.'
+          );
+          intentionalSignOutRef.current = true;
+          await competitionService.signOut().catch(() => undefined);
+          setTeam(null);
+          return;
+        }
+
+        if (!currentAdmin && !currentTeam && previousTeamIdRef.current && !intentionalSignOutRef.current) {
+          setRevokedMessage(
+            'Your team session is no longer active because the team was deleted or access was revoked by the administrator.'
+          );
+          await competitionService.signOut().catch(() => undefined);
+        }
+
+        intentionalSignOutRef.current = false;
+        setTeam(currentTeam);
+      }
     } catch {
-      setAdmin(null);
-      setTeam(null);
+      // preserve current session on unexpected errors; explicit SIGNED_OUT clears state
     } finally {
       setLoading(false);
     }

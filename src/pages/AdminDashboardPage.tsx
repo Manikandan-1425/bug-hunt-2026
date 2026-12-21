@@ -728,7 +728,7 @@ export function AdminDashboardPage() {
                     type="text"
                     value={teamQuery}
                     onChange={(e) => setTeamQuery(e.target.value)}
-                    placeholder="Filter by Team ID, team name, college, or leader..."
+                    placeholder="Filter by Team ID, team name, or college..."
                     className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
                   />
                 </div>
@@ -743,8 +743,6 @@ export function AdminDashboardPage() {
                     <tr className="bg-[#050a18] border-b border-slate-800 text-[11px] font-mono uppercase text-slate-400">
                       <th className="py-3 px-4">Team ID</th>
                       <th className="py-3 px-4">Team &amp; College</th>
-                      <th className="py-3 px-4">Leader</th>
-                      <th className="py-3 px-4">Members</th>
                       <th className="py-3 px-4 text-right">Score</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
@@ -763,22 +761,6 @@ export function AdminDashboardPage() {
                             )}
                           </div>
                           <div className="text-xs text-slate-400">{t.college_name}</div>
-                        </td>
-                        <td className="py-3 px-4 text-xs">
-                          {t.leader_name || t.leader_email || t.leader_phone ? (
-                            <>
-                              {t.leader_name && <div className="text-slate-200">{t.leader_name}</div>}
-                              {t.leader_email && <div className="text-slate-400">{t.leader_email}</div>}
-                              {t.leader_phone && <div className="text-slate-500 font-mono">{t.leader_phone}</div>}
-                            </>
-                          ) : (
-                            <span className="text-slate-500">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-300">
-                          {t.members.length === 0
-                            ? '—'
-                            : t.members.map((m) => m.name).join(', ')}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-cyan-300">
                           <div>{t.total_score} / 140</div>

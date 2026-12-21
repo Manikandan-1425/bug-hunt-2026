@@ -1215,4 +1215,11 @@ test('8. Debug Sprint rename, rules & scoring copy updates, and minimal registra
   assert.match(realtimeHookSrc, /visibilitychange/);
   assert.doesNotMatch(adminLoginSrc, /if\s*\(admin\)\s*\{\s*return\s*<Navigate\s+to="\/admin"/);
   assert.match(supabaseLibSrc, /window\.sessionStorage/);
+  assert.doesNotMatch(adminPageSrc, /<th[^>]*>\s*Leader\s*<\/th>/);
+  assert.doesNotMatch(adminPageSrc, /<th[^>]*>\s*Members\s*<\/th>/);
+
+  const authCtxSrc = fs.readFileSync(path.join(ROOT, 'src', 'contexts', 'AuthContext.tsx'), 'utf8');
+  const serviceSrc = fs.readFileSync(path.join(ROOT, 'src', 'services', 'competitionService.ts'), 'utf8');
+  assert.match(authCtxSrc, /Promise\.allSettled/);
+  assert.match(serviceSrc, /signOut\(\{\s*scope:\s*'local'\s*\}\)/);
 });

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { KeyRound, LogIn, Shield } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, LogIn, Shield } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { competitionService } from '../services/competitionService';
 
@@ -9,6 +9,7 @@ export function TeamLoginPage() {
   const navigate = useNavigate();
   const [teamId, setTeamId] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,8 +62,16 @@ export function TeamLoginPage() {
             <input
               type="text"
               required
+              autoComplete="username"
               value={teamId}
-              onChange={(e) => setTeamId(e.target.value.toUpperCase())}
+              onChange={(e) =>
+                setTeamId(
+                  e.target.value
+                    .replace(/\s+/g, '')
+                    .replace(/[\u2010-\u2015\u2212]/g, '-')
+                    .toUpperCase()
+                )
+              }
               placeholder="BH26-XXXXXX"
               className="w-full px-3.5 py-3 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm font-mono tracking-wider text-cyan-200 uppercase"
             />
@@ -72,14 +81,25 @@ export function TeamLoginPage() {
             <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
               Password
             </span>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-3.5 py-3 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-3.5 py-3 pr-11 rounded-xl bg-[#050a18] border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-cyan-300 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </label>
 
           <button

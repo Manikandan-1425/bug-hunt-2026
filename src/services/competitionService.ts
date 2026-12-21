@@ -189,7 +189,14 @@ export const competitionService = {
       return localStore.loginTeam(teamId, password);
     }
 
-    const normalizedId = teamId.trim().toUpperCase();
+    const normalizedId = teamId
+      .trim()
+      .replace(/\s+/g, '')
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .toUpperCase();
+
+    // Clear any stale/expired local team token so refresh timers cannot race with the new login
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
 
     const { data, error } = await supabase.functions.invoke('team-login', {
       body: {
@@ -202,10 +209,20 @@ export const competitionService = {
       let message = 'Invalid Team ID or password.';
       const errCtx = (error as { context?: Response }).context;
 
-      if (errCtx && typeof errCtx.json === 'function') {
+      if (errCtx && typeof errCtx.text === 'function') {
         try {
-          const parsed = (await errCtx.json()) as { error?: string };
-          if (parsed?.error) message = parsed.error;
+          const rawText = (await errCtx.text()).trim();
+          if (rawText) {
+            try {
+              const parsed = JSON.parse(rawText) as { error?: string; message?: string };
+              const extracted = parsed?.error || parsed?.message;
+              if (extracted) message = extracted;
+            } catch {
+              if (!rawText.startsWith('<') && rawText.length <= 300) {
+                message = rawText;
+              }
+            }
+          }
         } catch {
           // Keep generic message
         }
@@ -236,7 +253,7 @@ export const competitionService = {
     });
 
     if (sessionError) {
-      throw new Error('Unable to establish authenticated session.');
+      throw new Error(`Unable to establish authenticated session: ${sessionError.message}`);
     }
 
     return payload.team;
