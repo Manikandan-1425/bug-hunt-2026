@@ -11,12 +11,10 @@ import {
   Play,
   RefreshCw,
   Terminal,
-  Trophy,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import {
@@ -230,13 +228,6 @@ export function TeamDashboardPage() {
               .
             </span>
           </div>
-          <Link
-            to="/leaderboard"
-            className="text-xs font-mono text-cyan-300 hover:underline inline-flex items-center gap-1"
-          >
-            <Trophy className="w-3.5 h-3.5" />
-            Check Leaderboard
-          </Link>
         </div>
       )}
 

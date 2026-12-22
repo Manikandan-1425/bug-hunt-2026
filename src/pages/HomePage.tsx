@@ -11,7 +11,6 @@ import {
   LogIn,
   ShieldCheck,
   Terminal,
-  Trophy,
   UserPlus,
 } from 'lucide-react';
 import { competitionService } from '../services/competitionService';
@@ -136,13 +135,6 @@ export function HomePage() {
                   <LogIn className="w-4 h-4 text-cyan-400" />
                   Team Login
                 </Link>
-                <Link
-                  to="/leaderboard"
-                  className="px-6 py-3.5 rounded-xl font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700 hover:border-sky-400/40 transition-all inline-flex items-center gap-2 text-sm sm:text-base"
-                >
-                  <Trophy className="w-4 h-4 text-sky-400" />
-                  Public Leaderboard
-                </Link>
               </div>
             </div>
 
@@ -259,12 +251,6 @@ export function HomePage() {
               Competition Schedule
             </h2>
           </div>
-          <Link
-            to="/leaderboard"
-            className="text-sm font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5"
-          >
-            View Live Standings →
-          </Link>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">

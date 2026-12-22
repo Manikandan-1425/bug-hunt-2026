@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Bug, LogOut, Menu, Shield, Trophy, UserCheck, UserPlus, X } from 'lucide-react';
+import { Bug, LogOut, Menu, Shield, UserCheck, UserPlus, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 
@@ -58,12 +58,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <nav className="hidden md:flex items-center gap-1.5">
             <NavLink to="/" end className={navLinkClass}>
               Home
-            </NavLink>
-            <NavLink to="/leaderboard" className={navLinkClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Trophy className="w-4 h-4 text-cyan-400" />
-                Leaderboard
-              </span>
             </NavLink>
 
             {showTeamNav ? (
@@ -131,9 +125,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <NavLink to="/" end onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
               Home
             </NavLink>
-            <NavLink to="/leaderboard" onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
-              Public Leaderboard
-            </NavLink>
             {showTeamNav ? (
               <>
                 <NavLink to="/dashboard" onClick={() => setMobileOpen(false)} className={`${navLinkClass({ isActive: false })} block`}>
@@ -186,9 +177,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span>• Two-Round Cybersecurity &amp; Debugging Competition • 40 Questions • Max 140 Marks</span>
           </div>
           <div className="flex items-center gap-5">
-            <Link to="/leaderboard" className="hover:text-cyan-300 transition-colors">
-              Public Leaderboard
-            </Link>
             <Link to="/register" className="hover:text-cyan-300 transition-colors">
               Register
             </Link>
